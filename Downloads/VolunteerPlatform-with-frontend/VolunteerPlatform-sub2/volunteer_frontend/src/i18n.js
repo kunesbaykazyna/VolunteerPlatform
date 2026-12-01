@@ -271,6 +271,7 @@ const dict = {
     session_idle: 'You were signed out after 15 minutes without activity.',
     err_too_many_attempts: (min) => `Too many wrong passwords. Try again in ${min} min.`,
     err_account_disabled: 'This account is blocked. Contact the administrator.',
+    err_email_taken: 'An account with this email already exists.',
 
     ideas_nav: 'Ideas',
     ideas_title: 'Idea Board',
@@ -604,6 +605,7 @@ const dict = {
     session_idle: 'Вы вышли из аккаунта: 15 минут без активности.',
     err_too_many_attempts: (min) => `Слишком много неверных паролей. Попробуйте через ${min} мин.`,
     err_account_disabled: 'Этот аккаунт заблокирован. Обратитесь к администратору.',
+    err_email_taken: 'Аккаунт с такой почтой уже существует.',
 
     ideas_nav: 'Идеи',
     ideas_title: 'Доска идей',
@@ -937,6 +939,7 @@ const dict = {
     session_idle: '15 минут әрекетсіздіктен кейін аккаунттан шықтыңыз.',
     err_too_many_attempts: (min) => `Құпиясөз тым көп рет қате терілді. ${min} минуттан кейін қайталаңыз.`,
     err_account_disabled: 'Бұл аккаунт бұғатталған. Әкімшіге хабарласыңыз.',
+    err_email_taken: 'Бұл поштамен аккаунт бұрыннан бар.',
 
     ideas_nav: 'Идеялар',
     ideas_title: 'Идеялар тақтасы',

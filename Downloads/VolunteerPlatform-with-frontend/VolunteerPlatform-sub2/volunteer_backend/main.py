@@ -2,6 +2,7 @@ from fastapi import FastAPI, HTTPException, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import psycopg2
+import psycopg2.errors
 from psycopg2.extras import RealDictCursor
 from passlib.context import CryptContext
 from datetime import datetime, timedelta
@@ -174,12 +175,20 @@ class IdeaAdoptRequest(BaseModel):
 
 app = FastAPI(title="Volunteer Platform API")
 
+# CORS: only our own frontend may call the API from a browser (before: "*" = any website).
+# Several addresses can be given with commas, e.g. "http://localhost:5173,https://myapp.com".
+ALLOWED_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("CORS_ORIGINS", os.getenv("FRONTEND_URL", "http://localhost:5173")).split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,  # we send the JWT in the Authorization header, not in cookies
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 DB_URL = os.getenv("DATABASE_URL")
@@ -232,6 +241,23 @@ def password_meets_requirements(password: str) -> bool:
 def validate_new_password(password: str):
     if not password_meets_requirements(password):
         raise HTTPException(status_code=400, detail="weak_password")
+
+
+def safe_error_detail(error: Exception) -> str:
+    """Text of an unexpected error that is safe to show to the user.
+
+    Before, the API returned str(e): the raw database error with table names and SQL.
+    Now the full error goes only to the server log.
+    """
+    if isinstance(error, psycopg2.errors.RaiseException):
+        # our own business rule from a trigger, e.g. "Project 5 is full (max capacity 10)"
+        return str(error).strip().split("\n")[0]
+    logger.exception("Unexpected error while handling a request")
+    if isinstance(error, psycopg2.errors.UniqueViolation):
+        return "already_exists"  # e.g. same email twice, or applying to the same project twice
+    if isinstance(error, (ValueError, psycopg2.IntegrityError, psycopg2.DataError)):
+        return "invalid_data"
+    return "request_failed"
 
 
 def ensure_login_role(chosen_role, actual_role):
@@ -424,7 +450,7 @@ def register_user(request: RegisterRequest):
         raise
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -610,7 +636,7 @@ def get_public_organizer(organizer_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -643,7 +669,7 @@ def delete_account(request: DeleteAccountRequest, current_user_id: int = Depends
         raise
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -815,7 +841,7 @@ def create_project(request: ProjectCreateRequest, user_id: int = Depends(get_cur
         raise
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -885,7 +911,7 @@ def update_project(project_id: int, request: ProjectCreateRequest,
         raise
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -909,7 +935,7 @@ def update_project_applications(project_id: int, request: ProjectApplicationsReq
         raise
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -944,7 +970,7 @@ def cancel_project(project_id: int, request: ProjectCancellationRequest,
         raise
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -965,7 +991,7 @@ def delete_project(project_id: int, current_user_id: int = Depends(get_current_u
         raise
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -1006,7 +1032,7 @@ def apply_for_project(project_id: int, request: ApplyRequest, user_id: int = Dep
         raise
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -1040,7 +1066,7 @@ def get_user_applications(user_id: int, current_user_id: int = Depends(get_curre
         applications = cursor.fetchall()
         return applications
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -1081,7 +1107,7 @@ def get_ideas(category: str = None, status: str = None, sort: str = "votes"):
         cursor.execute(query, tuple(params))
         return cursor.fetchall()
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -1135,7 +1161,7 @@ def create_idea(request: IdeaCreateRequest, user_id: int = Depends(get_current_u
         raise
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -1199,7 +1225,7 @@ def update_idea(idea_id: int, request: IdeaUpdateRequest, user_id: int = Depends
         raise
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -1228,7 +1254,7 @@ def delete_idea(idea_id: int, user_id: int = Depends(get_current_user_id)):
         raise
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -1277,7 +1303,7 @@ def toggle_idea_vote(idea_id: int, user_id: int = Depends(get_current_user_id)):
         raise
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -1355,7 +1381,7 @@ def adopt_idea_into_project(idea_id: int, request: IdeaAdoptRequest, user_id: in
         raise
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -1400,7 +1426,7 @@ def get_user_profile(user_id: int, current_user_id: int = Depends(get_current_us
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -1451,7 +1477,7 @@ def update_user_profile(user_id: int, request: ProfileUpdateRequest,
         raise
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -1479,7 +1505,7 @@ def get_organizer_applications(organizer_id: int, current_user_id: int = Depends
         applications = cursor.fetchall()
         return applications
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -1527,7 +1553,7 @@ def update_application_status(registration_id: int, request: StatusUpdateRequest
         raise
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
@@ -1552,7 +1578,7 @@ def remove_volunteer_application(registration_id: int, current_user_id: int = De
         raise
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
