@@ -10,14 +10,22 @@ export default function Header() {
   const themeControlRef = useRef(null)
   const themeButtonRef = useRef(null)
 
-  const links = [{ to: '/projects', label: t('nav_projects') }]
+  const links = [
+    { to: '/projects', label: t('nav_projects') },
+    { to: '/ideas', label: t('ideas_nav') },
+  ]
   if (user?.role === 'organizer' || user?.role === 'admin')
     links.push({ to: '/dashboard', label: t('nav_dashboard') })
   if (user?.role === 'volunteer') links.push({ to: '/applications', label: t('nav_applications') })
   if (user) links.push({ to: '/profile', label: t('nav_profile') })
 
   const isActive = (to) => (to === '/projects' ? path.startsWith('/projects') : path.startsWith(to))
-  const roleLabel = { volunteer: t('role_volunteer'), organizer: t('role_organizer'), admin: t('role_admin') }
+  const roleLabel = {
+    volunteer: t('role_volunteer'),
+    organizer: t('role_organizer'),
+    initiator: t('role_initiator'),
+    admin: t('role_admin'),
+  }
   const themeOptions = [
     { value: 'green', label: t('theme_green_name') },
     { value: 'pink', label: t('theme_pink_name') },
@@ -55,7 +63,12 @@ export default function Header() {
 
         <nav className="nav">
           {links.map((l) => (
-            <a key={l.to} href={`#${l.to}`} className={isActive(l.to) ? 'nav-link active' : 'nav-link'}>
+            <a
+              key={l.to}
+              href={`#${l.to}`}
+              className={isActive(l.to) ? 'nav-link active' : 'nav-link'}
+              aria-current={isActive(l.to) ? 'page' : undefined}
+            >
               {l.label}
             </a>
           ))}

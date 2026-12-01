@@ -50,6 +50,8 @@ export default function Auth() {
     if (!r.data.user.email_verified) {
       startVerificationCooldown(r.data.user.email)
       navigate(`/verify-email?email=${encodeURIComponent(r.data.user.email)}`)
+    } else if (r.data.user.role === 'initiator') {
+      navigate('/ideas')
     } else {
       navigate(r.data.user.role === 'volunteer' ? '/projects' : '/dashboard')
     }
@@ -129,6 +131,15 @@ export default function Auth() {
                 <strong>{t('role_org_title')}</strong>
                 <span>{t('role_org_sub')}</span>
               </button>
+              <button
+                type="button"
+                className={role === 'initiator' ? 'role-card active' : 'role-card'}
+                onClick={() => setRole('initiator')}
+              >
+                <Icon name="sparkles" size={20} />
+                <strong>{t('role_initiator')}</strong>
+                <span>{t('role_initiator_desc')}</span>
+              </button>
             </div>
 
             {role === 'organizer' && (
@@ -176,7 +187,13 @@ export default function Auth() {
         {error && <p className="notice error">{error}</p>}
 
         <button className="btn btn-primary btn-block btn-lg" disabled={busy}>
-          {tab === 'login' ? t('login_btn') : role === 'volunteer' ? t('register_vol') : t('register_org')}
+          {tab === 'login'
+            ? t('login_btn')
+            : role === 'volunteer'
+              ? t('register_vol')
+              : role === 'initiator'
+                ? t('role_initiator')
+                : t('register_org')}
         </button>
       </form>
     </div>

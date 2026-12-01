@@ -9,6 +9,7 @@ import MyApplications from './pages/MyApplications'
 import Profile from './pages/Profile'
 import OrganizerPublic from './pages/OrganizerPublic'
 import { EmailVerificationPage, ForgotPasswordPage, ResetPasswordPage, VerificationBanner } from './pages/AuthFlows'
+import Ideas from './pages/Ideas'
 
 export default function App() {
   const { path, user, toast } = useApp()
@@ -17,6 +18,7 @@ export default function App() {
 
   let page
   if (route === '/') page = <Home />
+  else if (route === '/ideas') page = <Ideas />
   else if (route === '/projects') page = <Projects />
   else if (route.startsWith('/projects/')) page = <ProjectDetail key={route} id={route.split('/')[2]} />
   else if (route.startsWith('/organizers/')) page = <OrganizerPublic key={route} id={route.split('/')[2]} />
@@ -31,7 +33,6 @@ export default function App() {
   } else if (route === '/profile') {
     page = user ? <Profile /> : <Auth key="guard" />
   } else page = <Projects />
-
   return (
     <>
       <Header />
