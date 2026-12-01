@@ -98,6 +98,7 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: str
     password_hash: str
+    role: str = None  # the role chosen on the sign-in page (volunteer / organizer / initiator)
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -271,6 +272,19 @@ def password_meets_requirements(password: str) -> bool:
 def validate_new_password(password: str):
     if not password_meets_requirements(password):
         raise HTTPException(status_code=400, detail="weak_password")
+
+
+def ensure_login_role(chosen_role, actual_role):
+    """Stop the login if the user picked a different role than the one in the database."""
+    if not chosen_role or actual_role == "admin":
+        return  # no role chosen (old clients) or admin, who may enter anywhere
+    if chosen_role not in ALLOWED_ROLES:
+        raise HTTPException(status_code=400, detail="Invalid role")
+    if chosen_role != actual_role:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "wrong_role", "actual_role": actual_role},
+        )
 
 
 def require_verified_email(user):
@@ -794,6 +808,9 @@ def login_user(request: LoginRequest):
         if not user or not verify_password(request.password_hash, user["password_hash"]):
             raise HTTPException(status_code=401, detail="Invalid email or password")
 
+        # Role check: a volunteer cannot sign in through the organizer entrance and the other way round.
+        # It runs only AFTER the password is correct, so a stranger cannot find out which role an email has.
+        ensure_login_role(request.role, user["role"])
         access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
         access_token = create_access_token(
             data={"sub": user["email"], "role": user["role"], "user_id": user["user_id"]},
