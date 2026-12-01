@@ -200,11 +200,14 @@ cd VolunteerPlatform
 
 ## 🔐 Environment Variables
 
+A template with every variable is in `volunteer_backend/.env.example`. Copy it to `.env` and fill in your values (`.env` is in `.gitignore` and must never be committed).
+
 | Variable | Required | Description |
 |---|---|---|
 | `DATABASE_URL` | Yes | PostgreSQL connection string, e.g. `postgresql://postgres:<password>@localhost:5432/volunteer_db`. If the password contains special characters (`@`, `#`, `/`), URL-encode them (`@` becomes `%40`). |
 | `SECRET_KEY` | Yes | Long random string used to sign login tokens. There is no default value on purpose. Generate one with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Changing it logs out all users. |
-| `FRONTEND_URL` | Yes (for emails) | Address of the frontend, used to build links in emails. Local value: `http://localhost:5173`. |
+| `FRONTEND_URL` | Yes (for emails) | Address of the frontend, used to build links in emails and as the allowed CORS origin. Local value: `http://localhost:5173`. |
+| `CORS_ORIGINS` | No | Frontend addresses that may call the API, separated by commas. Default: the value of `FRONTEND_URL`. |
 | `SMTP_HOST` | Yes (for emails) | SMTP server host, e.g. `sandbox.smtp.mailtrap.io` (Mailtrap) or `smtp.gmail.com` (Gmail). |
 | `SMTP_PORT` | Yes (for emails) | `2525` or `587` for STARTTLS (Mailtrap, Gmail, most providers) or `465` for implicit TLS. |
 | `SMTP_USER` | Yes (for emails) | SMTP username (usually the full email address). |

@@ -26,6 +26,8 @@ api.interceptors.response.use(
 
 export function errorText(err, fallback = 'Error') {
   const d = err?.response?.data?.detail
+  // general codes from the backend: show the page's own friendly text instead
+  if (d === 'request_failed' || d === 'invalid_data') return fallback
   if (typeof d === 'string') return d
   if (Array.isArray(d) && d[0]?.msg) return d[0].msg
   return fallback

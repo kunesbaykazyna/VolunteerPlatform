@@ -10,6 +10,14 @@ import Profile from './pages/Profile'
 import OrganizerPublic from './pages/OrganizerPublic'
 import { EmailVerificationPage, ForgotPasswordPage, ResetPasswordPage, VerificationBanner } from './pages/AuthFlows'
 import Ideas from './pages/Ideas'
+import AccessDenied from './components/AccessDenied'
+
+// Page guard: not signed in -> sign-in page; signed in with the wrong role -> clear error
+function guard(user, allowed, page) {
+  if (!user) return <Auth key="guard" />
+  if (!allowed(user.role)) return <AccessDenied />
+  return page
+}
 
 export default function App() {
   const { path, user, toast } = useApp()
@@ -26,13 +34,10 @@ export default function App() {
   else if (route === '/verify-email') page = <EmailVerificationPage key={path} query={query} />
   else if (route === '/forgot-password') page = <ForgotPasswordPage />
   else if (route === '/reset-password') page = <ResetPasswordPage key={path} query={query} />
-  else if (route === '/dashboard') {
-    page = user && user.role !== 'volunteer' ? <Dashboard /> : <Auth key="guard" />
-  } else if (route === '/applications') {
-    page = user?.role === 'volunteer' ? <MyApplications /> : <Auth key="guard" />
-  } else if (route === '/profile') {
-    page = user ? <Profile /> : <Auth key="guard" />
-  } else page = <Projects />
+  else if (route === '/dashboard') page = guard(user, (role) => role !== 'volunteer', <Dashboard />)
+  else if (route === '/applications') page = guard(user, (role) => role === 'volunteer', <MyApplications />)
+  else if (route === '/profile') page = guard(user, () => true, <Profile />)
+  else page = <Projects />
   return (
     <>
       <Header />

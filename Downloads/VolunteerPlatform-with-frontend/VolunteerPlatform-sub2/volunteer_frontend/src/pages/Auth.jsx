@@ -4,6 +4,9 @@ import { errorText } from '../api'
 import Icon from '../components/Icon'
 import { startVerificationCooldown } from '../authHelpers'
 
+// translation key for each role name
+const ROLE_TITLE = { volunteer: 'role_vol_title', organizer: 'role_org_title', initiator: 'role_initiator' }
+
 export default function Auth() {
   const { t, api, login, navigate, showToast, lang } = useApp()
   const startRegister = window.location.hash.includes('tab=register')
@@ -16,7 +19,8 @@ export default function Auth() {
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
 
   const doLogin = async (email, password) => {
-    const r = await api.post('/api/login', { email, password_hash: password })
+    // send the chosen role too: the backend refuses the login if it does not match the account
+    const r = await api.post('/api/login', { email, password_hash: password, role })
     login(r.data.access_token, r.data.user)
     if (!r.data.user.email_verified) {
       startVerificationCooldown(r.data.user.email)
@@ -48,6 +52,23 @@ export default function Auth() {
       }
     } catch (err) {
       const detail = err.response?.data?.detail
+      if (detail?.code === 'wrong_role') {
+        // e.g. "This account is registered as a Volunteer. Choose Volunteer and sign in again."
+        setError(t('err_wrong_role', t(ROLE_TITLE[detail.actual_role] || detail.actual_role)))
+        return
+      }
+      if (detail?.code === 'too_many_attempts') {
+        setError(t('err_too_many_attempts', detail.retry_after_minutes))
+        return
+      }
+      if (detail === 'already_exists') {
+        setError(t('err_email_taken'))
+        return
+      }
+      if (detail === 'account_disabled') {
+        setError(t('err_account_disabled'))
+        return
+      }
       setError(err.response?.status === 401 ? t('err_login') : detail === 'email_delivery_failed' ? t('email_delivery_failed') : errorText(err, t('load_error')))
     } finally {
       setBusy(false)
@@ -68,35 +89,34 @@ export default function Auth() {
           <button type="button" className={tab === 'register' ? 'tab active' : 'tab'} onClick={() => { setTab('register'); setError('') }}>{t('tab_register')}</button>
         </div>
 
+        <span className="field-label">{tab === 'login' ? t('sign_in_as') : t('i_am')}</span>
+        <div className="role-grid">
+          <button type="button" className={role === 'volunteer' ? 'role-card active' : 'role-card'} onClick={() => setRole('volunteer')}>
+            <Icon name="hand" size={22} />
+            <strong>{t('role_vol_title')}</strong>
+            <span>{t('role_vol_sub')}</span>
+          </button>
+          <button type="button" className={role === 'organizer' ? 'role-card active' : 'role-card'} onClick={() => setRole('organizer')}>
+            <Icon name="megaphone" size={22} />
+            <strong>{t('role_org_title')}</strong>
+            <span>{t('role_org_sub')}</span>
+          </button>
+          <button
+            type="button"
+            className={role === 'initiator' ? 'role-card active' : 'role-card'}
+            onClick={() => setRole('initiator')}
+          >
+            <Icon name="sparkles" size={20} />
+            <strong>{t('role_initiator')}</strong>
+            <span>{t('role_initiator_desc')}</span>
+          </button>
+        </div>
+
         {tab === 'register' && (
-          <>
-            <span className="field-label">{t('i_am')}</span>
-            <div className="role-grid">
-              <button type="button" className={role === 'volunteer' ? 'role-card active' : 'role-card'} onClick={() => setRole('volunteer')}>
-                <Icon name="hand" size={22} />
-                <strong>{t('role_vol_title')}</strong>
-                <span>{t('role_vol_sub')}</span>
-              </button>
-              <button type="button" className={role === 'organizer' ? 'role-card active' : 'role-card'} onClick={() => setRole('organizer')}>
-                <Icon name="megaphone" size={22} />
-                <strong>{t('role_org_title')}</strong>
-                <span>{t('role_org_sub')}</span>
-              </button>
-              <button
-                type="button"
-                className={role === 'initiator' ? 'role-card active' : 'role-card'}
-                onClick={() => setRole('initiator')}
-              >
-                <Icon name="sparkles" size={20} />
-                <strong>{t('role_initiator')}</strong>
-                <span>{t('role_initiator_desc')}</span>
-              </button>
-            </div>
-            <label className="field">
-              <span className="field-label">{t('full_name')}</span>
-              <input value={form.full_name} onChange={set('full_name')} autoComplete="name" />
-            </label>
-          </>
+          <label className="field">
+            <span className="field-label">{t('full_name')}</span>
+            <input value={form.full_name} onChange={set('full_name')} autoComplete="name" />
+          </label>
         )}
 
         <label className="field">
