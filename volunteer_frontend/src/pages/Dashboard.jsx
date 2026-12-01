@@ -21,6 +21,15 @@ const LOCAL = {
     member_updated: 'Team updated',
     author_label: 'Author',
     confirm_super: 'Transfer the super organizer role to this colleague? You will become a regular organizer.',
+    st_attended: 'Attended',
+    cert_issue: 'Issue certificate',
+    cert_download: 'Certificate (PDF)',
+    cert_title: 'Issue certificate',
+    cert_for: 'Volunteer',
+    cert_hours_label: 'Hours contributed',
+    cert_hours_error: 'Enter a number of hours greater than 0',
+    cert_submit: 'Issue',
+    cert_issued_ok: 'Certificate issued',
   },
   ru: {
     pending_banner: 'Ваш запрос на присоединение к компании ожидает подтверждения от главного (супер) организатора.',
@@ -37,6 +46,15 @@ const LOCAL = {
     member_updated: 'Состав команды обновлён',
     author_label: 'Автор',
     confirm_super: 'Передать права главного (супер) организатора этому коллеге? Вы станете обычным организатором.',
+    st_attended: 'Участвовал',
+    cert_issue: 'Выдать сертификат',
+    cert_download: 'Сертификат (PDF)',
+    cert_title: 'Выдача сертификата',
+    cert_for: 'Волонтёр',
+    cert_hours_label: 'Отработано часов',
+    cert_hours_error: 'Введите количество часов больше 0',
+    cert_submit: 'Выдать',
+    cert_issued_ok: 'Сертификат выдан',
   },
   kz: {
     pending_banner: 'Ұйымға қосылу сұрауыңыз бас ұйымдастырушының растауын күтуде.',
@@ -53,6 +71,15 @@ const LOCAL = {
     member_updated: 'Команда жаңартылды',
     author_label: 'Авторы',
     confirm_super: 'Бас ұйымдастырушы рөлін осы әріптеске бересіз бе? Сіз қарапайым ұйымдастырушы боласыз.',
+    st_attended: 'Қатысты',
+    cert_issue: 'Сертификат беру',
+    cert_download: 'Сертификат (PDF)',
+    cert_title: 'Сертификат беру',
+    cert_for: 'Ерікті',
+    cert_hours_label: 'Жұмыс істеген сағат',
+    cert_hours_error: 'Сағат санын 0-ден үлкен енгізіңіз',
+    cert_submit: 'Беру',
+    cert_issued_ok: 'Сертификат берілді',
   },
 }
 
@@ -74,6 +101,43 @@ function RejectModal({ onClose, onConfirm }) {
         <div className="counter">{reason.length}/500</div>
         {error && <p className="notice error" role="alert">{error}</p>}
         <div className="modal-actions"><button type="button" className="btn btn-outline" onClick={onClose}>{t('cancel')}</button><button className="btn btn-primary">{t('reject')}</button></div>
+      </form>
+    </div>
+  )
+}
+
+function CertificateModal({ volunteerName, onClose, onConfirm }) {
+  const { t, lang } = useApp()
+  const lt = (k) => (LOCAL[lang] || LOCAL.en)[k]
+  const [hours, setHours] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = async (event) => {
+    event.preventDefault()
+    const value = Number(hours)
+    if (!(value > 0) || value > 999) return setError(lt('cert_hours_error'))
+    setBusy(true)
+    const succeeded = await onConfirm(value)
+    setBusy(false)
+    if (succeeded) onClose()
+  }
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <form className="modal card" onSubmit={submit}>
+        <div className="modal-head">
+          <h2 className="section-title">{lt('cert_title')}</h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label={t('cancel')}><Icon name="x" /></button>
+        </div>
+        <p className="muted">{lt('cert_for')}: <strong>{volunteerName}</strong></p>
+        <label className="field">
+          <span className="field-label">{lt('cert_hours_label')}</span>
+          <input type="number" min="0.5" max="999" step="0.5" value={hours} onChange={(e) => setHours(e.target.value)} autoFocus />
+        </label>
+        {error && <p className="notice error" role="alert">{error}</p>}
+        <div className="modal-actions">
+          <button type="button" className="btn btn-outline" onClick={onClose}>{t('cancel')}</button>
+          <button className="btn btn-primary" disabled={busy}>{lt('cert_submit')}</button>
+        </div>
       </form>
     </div>
   )
@@ -232,6 +296,7 @@ export default function Dashboard() {
   const [editing, setEditing] = useState(null)
   const [confirming, setConfirming] = useState(null)
   const [busyProject, setBusyProject] = useState(null)
+  const [certifying, setCertifying] = useState(null)
 
   const lt = (k) => (LOCAL[lang] || LOCAL.en)[k]
 
@@ -325,6 +390,32 @@ export default function Dashboard() {
     }
   }
 
+  const issueCertificate = async (hours) => {
+    try {
+      await api.post(`/api/applications/${certifying.id}/certificate`, { hours })
+      showToast(lt('cert_issued_ok'))
+      await load()
+      return true
+    } catch (e) {
+      showToast(errorText(e, t('load_error')), 'error')
+      return false
+    }
+  }
+
+  const downloadCertificate = async (certificateId) => {
+    try {
+      const res = await api.get(`/api/certificates/${certificateId}/pdf`, { responseType: 'blob' })
+      const url = window.URL.createObjectURL(res.data)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `certificate-${certificateId}.pdf`
+      link.click()
+      window.URL.revokeObjectURL(url)
+    } catch (e) {
+      showToast(errorText(e, t('load_error')), 'error')
+    }
+  }
+
   const copyInviteCode = async () => {
     if (!orgInfo?.invite_code) return
     try {
@@ -335,7 +426,7 @@ export default function Dashboard() {
     }
   }
 
-  const approvedTotal = apps.filter((a) => a.status === 'confirmed').length
+  const approvedTotal = apps.filter((a) => ['confirmed', 'attended'].includes(a.status)).length
   const waitingTotal = apps.filter((a) => a.status === 'pending').length
 
   return (
@@ -421,7 +512,7 @@ export default function Dashboard() {
         {projects.map((p) => {
           const list = apps.filter((a) => a.project_id === p.project_id)
           const pending = list.filter((a) => a.status === 'pending').length
-          const confirmed = list.filter((a) => a.status === 'confirmed').length
+          const confirmed = list.filter((a) => ['confirmed', 'attended'].includes(a.status)).length
           const isOpen = open === p.project_id
           const canManageProject = isSuper || String(p.organizer_id) === String(user.user_id)
           return (
@@ -476,7 +567,19 @@ export default function Dashboard() {
                         {a.motivation && <MotivationText text={a.motivation} />}
                       </div>
                       <div className="applicant-actions">
-                        <span className={`status status-${a.status}`}>{t(`st_${a.status}`)}</span>
+                        <span className={`status status-${a.status === 'attended' ? 'confirmed' : a.status}`}>
+                          {a.status === 'attended' ? lt('st_attended') : t(`st_${a.status}`)}
+                        </span>
+                        {['confirmed', 'attended'].includes(a.status) && !a.certificate_id && p.status !== 'cancelled' && (
+                          <button className="btn btn-primary btn-xs" onClick={() => setCertifying({ id: a.registration_id, name: a.volunteer_name })}>
+                            {lt('cert_issue')}
+                          </button>
+                        )}
+                        {a.certificate_id && (
+                          <button className="btn btn-outline btn-xs" onClick={() => downloadCertificate(a.certificate_id)}>
+                            {lt('cert_download')}
+                          </button>
+                        )}
                         {a.status === 'pending' && p.status !== 'cancelled' && (
                           <>
                             <button className="btn btn-primary btn-xs" onClick={() => setStatus(a.registration_id, 'confirmed', undefined, a.status)}><Icon name="check" size={14} /> {t('approve')}</button>
@@ -521,6 +624,13 @@ export default function Dashboard() {
             await setStatus(rejecting.id, 'cancelled', reason, rejecting.expectedStatus)
             setRejecting(null)
           }}
+        />
+      )}
+      {certifying && (
+        <CertificateModal
+          volunteerName={certifying.name}
+          onClose={() => setCertifying(null)}
+          onConfirm={issueCertificate}
         />
       )}
     </div>

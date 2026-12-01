@@ -1,3 +1,16 @@
+import uuid
+from io import BytesIO
+from fastapi.responses import Response
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.pdfgen import canvas
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+
+import math
+import colorsys
+from reportlab.lib.colors import Color, HexColor
+from reportlab.lib.utils import simpleSplit
+
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -17,6 +30,9 @@ import secrets
 import smtplib
 import ssl
 from urllib.parse import quote
+from dotenv import load_dotenv
+
+load_dotenv()
 
 security = HTTPBearer()
 logger = logging.getLogger(__name__)
@@ -143,7 +159,11 @@ class ProjectCancellationRequest(BaseModel):
 
 
 class ProjectApplicationsRequest(BaseModel):
+    hours: float
     is_open: bool
+    
+class CertificateIssueRequest(BaseModel):
+    hours: float
 
 
 app = FastAPI(title="Volunteer Platform API")
@@ -436,6 +456,24 @@ def ensure_project_management_schema():
                 cursor.execute(
                     "ALTER TABLE public.organization_profiles "
                     "ADD COLUMN IF NOT EXISTS organization_id integer REFERENCES public.organizations(organization_id) ON DELETE SET NULL;"
+                )
+                cursor.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS public.certificates (
+                        certificate_id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                        registration_id integer NOT NULL UNIQUE
+                            REFERENCES public.registrations(registration_id) ON DELETE CASCADE,
+                        volunteer_id integer NOT NULL
+                            REFERENCES public.users(user_id) ON DELETE CASCADE,
+                        project_id integer NOT NULL
+                            REFERENCES public.projects(project_id) ON DELETE CASCADE,
+                        issued_by integer
+                            REFERENCES public.users(user_id) ON DELETE SET NULL,
+                        hours numeric(5,2) NOT NULL CHECK (hours > 0),
+                        certificate_code uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+                        issued_at timestamp without time zone NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    );
+                    """
                 )
     finally:
         conn.close()
@@ -1202,7 +1240,7 @@ def get_user_applications(user_id: int, current_user_id: int = Depends(get_curre
     try:
         query = """
                 SELECT r.registration_id,
-                       r.status, r.motivation, r.rejection_reason,
+                       r.status, r.motivation, r.rejection_reason, c.certificate_id,
                        p.project_id,
                        p.title,
                        p.description,
@@ -1215,6 +1253,7 @@ def get_user_applications(user_id: int, current_user_id: int = Depends(get_curre
                 FROM registrations r
                          JOIN projects p ON r.project_id = p.project_id
                          JOIN users u ON p.organizer_id = u.user_id
+                         LEFT JOIN certificates c ON c.registration_id = r.registration_id
                 WHERE r.user_id = %s;
                 """
         cursor.execute(query, (user_id,))
@@ -1449,12 +1488,14 @@ def get_organizer_applications(organizer_id: int, current_user_id: int = Depends
             cursor.execute(
                 """
                 SELECT r.registration_id, r.status, r.registered_at, r.motivation, r.rejection_reason,
+                       r.hours_contributed, c.certificate_id,
                        p.project_id, p.title as project_title,
                        u.user_id as volunteer_id, u.full_name as volunteer_name, u.email as volunteer_email,
                        u.avatar_url as volunteer_avatar_url, vp.skills, vp.phone as volunteer_phone
                 FROM registrations r
                 JOIN projects p ON r.project_id = p.project_id
                 JOIN users u ON r.user_id = u.user_id
+                LEFT JOIN certificates c ON c.registration_id = r.registration_id
                 LEFT JOIN volunteer_profiles vp ON u.user_id = vp.user_id
                 WHERE p.organization_id = %s AND p.deleted_at IS NULL;
                 """,
@@ -1465,12 +1506,14 @@ def get_organizer_applications(organizer_id: int, current_user_id: int = Depends
         cursor.execute(
             """
             SELECT r.registration_id, r.status, r.registered_at, r.motivation, r.rejection_reason,
+                   r.hours_contributed, c.certificate_id,
                    p.project_id, p.title as project_title,
                    u.user_id as volunteer_id, u.full_name as volunteer_name, u.email as volunteer_email,
                    u.avatar_url as volunteer_avatar_url, vp.skills, vp.phone as volunteer_phone
             FROM registrations r
             JOIN projects p ON r.project_id = p.project_id
             JOIN users u ON r.user_id = u.user_id
+            LEFT JOIN certificates c ON c.registration_id = r.registration_id
             LEFT JOIN volunteer_profiles vp ON u.user_id = vp.user_id
             WHERE p.organizer_id = %s AND p.deleted_at IS NULL;
             """,
@@ -1585,6 +1628,761 @@ def remove_volunteer_application(registration_id: int, current_user_id: int = De
     except Exception as e:
         conn.rollback()
         raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        cursor.close()
+        conn.close()
+        
+FONTS_DIR = os.path.join(os.path.dirname(__file__), "fonts")
+
+LEVELS = [
+    {"key": "seedling", "name": "Seedling", "min_hours": 0,
+     "base": "#0B5444", "ink": "#FFFFFF", "accent": "#E2BC55", "dots": ("#FFFFFF", 0.05),
+     "metal": ("#F6E3A1", "#D9B04C", "#9C7420"), "inner": "#0A3A2F",
+     "emblem": "#F6E3A1", "rim": "#FFF4C9"},
+    {"key": "sprout", "name": "Sprout", "min_hours": 10,
+     "base": "#1F7A3D", "ink": "#FFFFFF", "accent": "#F2D77E", "dots": ("#FFFFFF", 0.06),
+     "metal": ("#FFFFFF", "#DDE2E6", "#8E98A1"), "inner": "#0F3D1C",
+     "emblem": "#F4F6F8", "rim": "#FFFFFF"},
+    {"key": "tree", "name": "Tree", "min_hours": 25,
+     "base": "#8A5A2B", "ink": "#FFFFFF", "accent": "#F6D38B", "dots": ("#FFFFFF", 0.06),
+     "metal": ("#FFF3C4", "#F0D27A", "#B58A2E"), "inner": "#3B2410",
+     "emblem": "#F6E3A1", "rim": "#FFF0C0"},
+    {"key": "grove", "name": "Grove", "min_hours": 50,
+     "base": "#9AA4AE", "ink": "#1B2530", "accent": "#243447", "dots": ("#000000", 0.06),
+     "metal": ("#6B7580", "#3A434D", "#1A2027"), "inner": "#10151A",
+     "emblem": "#E8EBEE", "rim": "#1B2530"},
+    {"key": "forest", "name": "Forest", "min_hours": 100,
+     "base": "#C9A23A", "ink": "#2B1B05", "accent": "#5A1F2B", "dots": ("#000000", 0.06),
+     "metal": ("#B04A5A", "#7A1F2E", "#45101A"), "inner": "#2A0A10",
+     "emblem": "#F2D77E", "rim": "#2B1B05"},
+]
+RECOMMENDATION_MIN_HOURS = 50
+
+
+def get_level_info(total_hours) -> dict:
+    total = float(total_hours or 0)
+    index = 0
+    for i, level in enumerate(LEVELS):
+        if total >= level["min_hours"]:
+            index = i
+    current = LEVELS[index]
+    nxt = LEVELS[index + 1] if index + 1 < len(LEVELS) else None
+    if nxt:
+        span = nxt["min_hours"] - current["min_hours"]
+        progress = round((total - current["min_hours"]) / span * 100)
+        hours_to_next = round(nxt["min_hours"] - total, 2)
+    else:
+        progress = 100
+        hours_to_next = 0
+    return {
+        "total_hours": total,
+        "level": index + 1,
+        "level_key": current["key"],
+        "level_name": current["name"],
+        "next_level_key": nxt["key"] if nxt else None,
+        "next_level_hours": nxt["min_hours"] if nxt else None,
+        "hours_to_next": hours_to_next,
+        "progress_percent": max(0, min(100, progress)),
+    }
+
+def shade(hex_color, dl=0.0, ds=0.0):
+    r, g, b = [int(hex_color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    h, l, s = colorsys.rgb_to_hls(r, g, b)
+    l = max(0.0, min(1.0, l + dl))
+    s = max(0.0, min(1.0, s + ds))
+    return Color(*colorsys.hls_to_rgb(h, l, s))
+
+def load_font(alias, filenames, fallback):
+    for filename in filenames:
+        path = os.path.join(FONTS_DIR, filename)
+        if os.path.exists(path):
+            if alias not in pdfmetrics.getRegisteredFontNames():
+                pdfmetrics.registerFont(TTFont(alias, path))
+            return alias
+    return fallback
+
+
+def font_supports(font_name, text):
+    try:
+        cmap = pdfmetrics.getFont(font_name).face.charToGlyph
+    except AttributeError:
+        return True
+    return all(ord(ch) in cmap for ch in text if not ch.isspace())
+
+
+def gradient_rect(pdf, x, y, w, h, line, colors, positions=None):
+    pdf.saveState()
+    path = pdf.beginPath()
+    path.rect(x, y, w, h)
+    pdf.clipPath(path, stroke=0, fill=0)
+    pdf.linearGradient(line[0], line[1], line[2], line[3], colors, positions)
+    pdf.restoreState()
+
+
+def fill_polygon(pdf, points, color):
+    path = pdf.beginPath()
+    path.moveTo(*points[0])
+    for point in points[1:]:
+        path.lineTo(*point)
+    path.close()
+    pdf.setFillColor(color)
+    pdf.drawPath(path, stroke=0, fill=1)
+
+
+def draw_text(pdf, text, x, y, font, size, color, align="left", spacing=0.0, fake_bold=False):
+    width = pdfmetrics.stringWidth(text, font, size) + spacing * len(text)
+    if align == "center":
+        x -= width / 2
+    elif align == "right":
+        x -= width
+    pdf.saveState()
+    pdf.setStrokeColor(color)
+    pdf.setLineWidth(0.5)
+    t = pdf.beginText(x, y)
+    t.setFont(font, size)
+    t.setCharSpace(spacing)
+    t.setFillColor(color)
+    if fake_bold:
+        t.setTextRenderMode(2)
+    t.textOut(text)
+    pdf.drawText(t)
+    pdf.restoreState()
+
+
+def draw_star(pdf, cx, cy, r, color):
+    points = []
+    for i in range(10):
+        radius = r if i % 2 == 0 else r * 0.42
+        angle = math.radians(90 + i * 36)
+        points.append((cx + radius * math.cos(angle), cy + radius * math.sin(angle)))
+    fill_polygon(pdf, points, color)
+
+
+def draw_wreath(pdf, cx, cy, radius, color, k=1.0):
+    pdf.setFillColor(color)
+    for side in (-1, 1):
+        for i in range(8):
+            ang = 270 + side * (12 + i * 15)
+            rad = math.radians(ang)
+            pdf.saveState()
+            pdf.translate(cx + radius * math.cos(rad), cy + radius * math.sin(rad))
+            pdf.rotate(ang + 90 if side == 1 else ang - 90)
+            pdf.ellipse(-6.5 * k, -2.4 * k, 6.5 * k, 2.4 * k, stroke=0, fill=1)
+            pdf.restoreState()
+
+def draw_medal(pdf, cx, cy, r, font, theme, label):
+    metal_light, metal, metal_dark = (HexColor(c) for c in theme["metal"])
+    inner = HexColor(theme["inner"])
+    emblem = HexColor(theme["emblem"])
+    rim = HexColor(theme["rim"])
+    k = r / 50
+
+    # Soft shadow under the medal
+    pdf.saveState()
+    pdf.setFillColor(HexColor("#000000"))
+    pdf.setFillAlpha(0.18)
+    pdf.circle(cx + 5 * k, cy - 8 * k, r + 10 * k, stroke=0, fill=1)
+    pdf.setFillAlpha(0.30)
+    pdf.circle(cx + 3 * k, cy - 5 * k, r + 6 * k, stroke=0, fill=1)
+    pdf.restoreState()
+
+    # Ribbon tails
+    top = cy - r + 8 * k
+    for dx, color in ((-16 * k, metal_dark), (14 * k, metal)):
+        fill_polygon(pdf, [
+            (cx + dx - 13 * k, top), (cx + dx + 13 * k, top),
+            (cx + dx + 13 * k, top - 64 * k), (cx + dx, top - 50 * k),
+            (cx + dx - 13 * k, top - 64 * k),
+        ], color)
+
+    # Contrast rim, then the metal disc
+    pdf.setFillColor(rim)
+    pdf.circle(cx, cy, r + 4 * k, stroke=0, fill=1)
+    pdf.setFillColor(metal_dark)
+    pdf.circle(cx, cy, r, stroke=0, fill=1)
+
+    pdf.saveState()
+    ring = pdf.beginPath()
+    ring.circle(cx, cy, r - 3 * k)
+    pdf.clipPath(ring, stroke=0, fill=0)
+    pdf.linearGradient(cx - r, cy + r, cx + r, cy - r, (metal_light, metal, metal_dark), (0, 0.5, 1))
+    pdf.restoreState()
+
+    pdf.setFillColor(metal_light)
+    pdf.circle(cx, cy, r - 8 * k, stroke=0, fill=1)
+    pdf.setFillColor(metal)
+    pdf.circle(cx, cy, r - 10 * k, stroke=0, fill=1)
+    pdf.setFillColor(inner)
+    pdf.circle(cx, cy, r - 14 * k, stroke=0, fill=1)
+
+    draw_wreath(pdf, cx, cy, r - 21 * k, emblem, k)
+    draw_star(pdf, cx, cy + 10 * k, 5 * k, emblem)
+    draw_text(pdf, label, cx, cy - 4 * k, font, 6.5 * k, emblem, align="center", spacing=0.6, fake_bold=True)
+
+def build_certificate_pdf(c) -> bytes:
+    sans = load_font("CertSans", ["DejaVuSans.ttf"], "Helvetica")
+    serif = load_font("CertSerif", ["DejaVuSerif.ttf"], "Times-Roman")
+    script = load_font("CertScript", ["Script.ttf", "DejaVuSerif-Italic.ttf"], serif)
+
+    theme = LEVELS[c["level"]["level"] - 1]
+    accent = HexColor(theme["accent"])
+    ink = HexColor(theme["ink"])
+
+    def S(dl):
+        return shade(theme["base"], dl)
+
+    page = landscape(A4)
+    W, H = page
+    M = 24
+    buffer = BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=page)
+
+    # Background
+    gradient_rect(pdf, 0, 0, W, H, (0, H, W, 0), (S(-0.08), S(0), S(-0.06)), (0, 0.5, 1))
+
+    # Subtle dotted pattern
+    pdf.setFillColor(HexColor(theme["dots"][0]))
+    pdf.setFillAlpha(theme["dots"][1])
+    row, y = 0, M
+    while y < H - M:
+        x = M + (10 if row % 2 else 0)
+        while x < W - M:
+            pdf.circle(x, y, 1.1, stroke=0, fill=1)
+            x += 20
+        y += 14
+        row += 1
+    pdf.setFillAlpha(1)
+
+    def top(t):
+        return H - t
+
+    # Low-poly facets (top-left)
+    facets = [
+        ([(M, top(M)), (70, top(M)), (M, top(70))], 0.28),
+        ([(M, top(M)), (135, top(M)), (M, top(140))], 0.20),
+        ([(135, top(M)), (M, top(140)), (120, top(190))], 0.11),
+        ([(M, top(140)), (120, top(190)), (M, top(280))], 0.16),
+        ([(120, top(190)), (M, top(280)), (110, top(330))], 0.06),
+        ([(M, top(280)), (110, top(330)), (M, top(400))], 0.11),
+    ]
+    for points, dl in facets:
+        fill_polygon(pdf, points, S(dl))
+
+    # Drape with folds
+    drape_x, drape_w = 150, 112
+    widths = [14, 18, 16, 20, 16, 14, 14]
+    offsets = [-0.02, 0.05, 0.0, 0.10, 0.01, 0.04, -0.04]
+    x = drape_x
+    for w, dl in zip(widths, offsets):
+        gradient_rect(pdf, x, M, w, H - 2 * M, (x, 0, x + w, 0),
+                      (S(-0.08), S(dl), S(-0.06)), (0, 0.5, 1))
+        x += w
+
+    # Medal
+    medal_cx = drape_x + drape_w / 2
+    draw_medal(pdf, medal_cx, H * 0.50, 64, sans, theme, "VOLUNTEER")
+
+    # Frame
+    pdf.setStrokeColor(accent)
+    pdf.setLineWidth(1.4)
+    pdf.rect(M, M, W - 2 * M, H - 2 * M, stroke=1, fill=0)
+
+    # Texts
+    left = 300
+    right = W - 70
+    width = right - left
+
+    draw_text(pdf, "CERTIFICATE", left, top(150), serif, 40, ink, spacing=3)
+    draw_text(pdf, "OF APPRECIATION", left, top(178), serif, 13, ink, spacing=2)
+    draw_text(pdf, "PROUDLY PRESENTED TO", left, top(222), sans, 12, ink, spacing=1.5, fake_bold=True)
+
+    name = c["volunteer_name"][:50]
+    name_font = script if font_supports(script, name) else sans
+    size = 46
+    while pdfmetrics.stringWidth(name, name_font, size) > width and size > 20:
+        size -= 2
+    draw_text(pdf, name, left, top(292), name_font, size, accent)
+
+    hours = f"{float(c['hours']):g}"
+    text = (f"for volunteering in the project \u201c{c['project_title'][:80]}\u201d "
+            f"and contributing {hours} hours of service to the community.")
+    lines = simpleSplit(text, sans, 12, width)
+    line_y = top(340)
+    for line in lines[:4]:
+        draw_text(pdf, line, left, line_y, sans, 12, ink)
+        line_y -= 18
+
+    # Date and organizer lines
+    base = top(488)
+    pdf.setStrokeColor(accent)
+    pdf.setLineWidth(0.8)
+    pdf.line(left, base, left + 150, base)
+    pdf.line(left + 270, base, left + 420, base)
+
+    draw_text(pdf, f"{c['issued_at']:%d.%m.%Y}", left + 75, base + 6, sans, 11, ink, align="center")
+    issuer = (c["issuer_name"] or "")[:30]
+    draw_text(pdf, issuer, left + 345, base + 6, sans, 11, ink, align="center")
+    draw_text(pdf, "DATE", left + 75, base - 14, sans, 8, ink, align="center", spacing=1.2, fake_bold=True)
+    draw_text(pdf, "ORGANIZER", left + 345, base - 14, sans, 8, ink, align="center", spacing=1.2, fake_bold=True)
+
+    draw_text(pdf, f"Certificate ID: {c['certificate_code']}", (left + right) / 2, M + 14,
+              sans, 8, accent, align="center")
+
+    pdf.showPage()
+    pdf.save()
+    return buffer.getvalue()
+
+@app.post("/api/applications/{registration_id}/certificate")
+def issue_certificate(registration_id: int, request: CertificateIssueRequest,
+                      current_user_id: int = Depends(get_current_user_id)):
+    if request.hours <= 0 or request.hours > 999:
+        raise HTTPException(status_code=400, detail="Hours must be between 0 and 999")
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            """
+            SELECT r.registration_id, r.user_id AS volunteer_id, r.status, r.project_id,
+                   p.organizer_id, p.organization_id, om.status AS member_status
+            FROM registrations r
+            JOIN projects p ON p.project_id = r.project_id
+            LEFT JOIN organization_members om
+              ON om.organization_id = p.organization_id AND om.user_id = %s
+            WHERE r.registration_id = %s AND p.deleted_at IS NULL
+            FOR UPDATE OF r;
+            """,
+            (current_user_id, registration_id),
+        )
+        application = cursor.fetchone()
+        if not application:
+            raise HTTPException(status_code=404, detail="Application not found")
+
+        if application["organization_id"] is not None:
+            if application["member_status"] != "active":
+                raise HTTPException(status_code=403, detail="Only active company organizers can issue certificates")
+        elif application["organizer_id"] != current_user_id:
+            raise HTTPException(status_code=403, detail="Only the project organizer can issue certificates")
+
+        if application["status"] not in ("confirmed", "attended"):
+            raise HTTPException(status_code=400, detail="Only confirmed volunteers can receive a certificate")
+
+        cursor.execute("SELECT 1 FROM certificates WHERE registration_id = %s;", (registration_id,))
+        if cursor.fetchone():
+            raise HTTPException(status_code=409, detail="Certificate was already issued")
+
+        cursor.execute(
+            "UPDATE registrations SET status = 'attended', hours_contributed = %s WHERE registration_id = %s;",
+            (request.hours, registration_id),
+        )
+        cursor.execute(
+            """
+            INSERT INTO certificates (registration_id, volunteer_id, project_id, issued_by, hours)
+            VALUES (%s, %s, %s, %s, %s)
+            RETURNING certificate_id, certificate_code;
+            """,
+            (registration_id, application["volunteer_id"], application["project_id"],
+             current_user_id, request.hours),
+        )
+        cert = cursor.fetchone()
+        conn.commit()
+        return {
+            "message": "Certificate issued",
+            "certificate_id": cert["certificate_id"],
+            "certificate_code": str(cert["certificate_code"]),
+        }
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.get("/api/users/{user_id}/certificates")
+def get_user_certificates(user_id: int, current_user_id: int = Depends(get_current_user_id)):
+    if current_user_id != user_id:
+        raise HTTPException(status_code=403, detail="You can only access your own certificates")
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            """
+            SELECT c.certificate_id, c.hours, c.issued_at, c.certificate_code,
+                   p.title AS project_title
+            FROM certificates c
+            JOIN projects p ON p.project_id = c.project_id
+            WHERE c.volunteer_id = %s
+            ORDER BY c.issued_at DESC;
+            """,
+            (user_id,),
+        )
+        return cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.get("/api/certificates/{certificate_id}/pdf")
+def download_certificate_pdf(certificate_id: int, current_user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            """
+            SELECT c.certificate_id, c.volunteer_id, c.hours, c.certificate_code, c.issued_at,
+                   v.full_name AS volunteer_name,
+                   p.title AS project_title, p.organizer_id, p.organization_id,
+                   COALESCE(o.company_name, ou.full_name) AS issuer_name,
+                   om.status AS member_status
+            FROM certificates c
+            JOIN users v ON v.user_id = c.volunteer_id
+            JOIN projects p ON p.project_id = c.project_id
+            JOIN users ou ON ou.user_id = p.organizer_id
+            LEFT JOIN organizations o ON o.organization_id = p.organization_id
+            LEFT JOIN organization_members om
+              ON om.organization_id = p.organization_id AND om.user_id = %s
+            WHERE c.certificate_id = %s;
+            """,
+            (current_user_id, certificate_id),
+        )
+        cert = cursor.fetchone()
+        if not cert:
+            raise HTTPException(status_code=404, detail="Certificate not found")
+
+        allowed = (
+            cert["volunteer_id"] == current_user_id
+            or cert["organizer_id"] == current_user_id
+            or cert["member_status"] == "active"
+        )
+        if not allowed:
+            raise HTTPException(status_code=403, detail="You cannot access this certificate")
+
+        cursor.execute(
+            """
+            SELECT COALESCE(SUM(hours), 0) AS total
+            FROM certificates
+            WHERE volunteer_id = %s AND (issued_at, certificate_id) <= (%s, %s);
+            """,
+            (cert["volunteer_id"], cert["issued_at"], cert["certificate_id"]),
+        )
+        row = cursor.fetchone()
+        total = row["total"] if row else cert["hours"]
+
+        cert = dict(cert)
+        cert["total_hours"] = total
+        cert["level"] = get_level_info(total)
+
+        return Response(
+            content=build_certificate_pdf(cert),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="certificate-{certificate_id}.pdf"'},
+        )
+    finally:
+        cursor.close()
+        conn.close()
+
+@app.get("/api/certificates/verify/{code}")
+def verify_certificate(code: str):
+    try:
+        uuid.UUID(code)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Certificate not found")
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            """
+            SELECT v.full_name AS volunteer_name, p.title AS project_title,
+                   c.hours, c.issued_at
+            FROM certificates c
+            JOIN users v ON v.user_id = c.volunteer_id
+            JOIN projects p ON p.project_id = c.project_id
+            WHERE c.certificate_code = %s;
+            """,
+            (code,),
+        )
+        cert = cursor.fetchone()
+        if not cert:
+            raise HTTPException(status_code=404, detail="Certificate not found")
+        return {"valid": True, **cert}
+    finally:
+        cursor.close()
+        conn.close()
+        
+def fit_text(text, font, size, max_width):
+    text = text or ""
+    if pdfmetrics.stringWidth(text, font, size) <= max_width:
+        return text
+    while text and pdfmetrics.stringWidth(text + "…", font, size) > max_width:
+        text = text[:-1]
+    return text + "…"
+
+LETTER_NAVY = "#1F3A70"
+LETTER_BLUE = "#2D8FD5"
+LETTER_TEXT = "#2B2F36"
+LETTER_GRAY = "#6B7280"
+
+LETTER_CONTACTS = {
+    "phone": os.getenv("LETTER_PHONE", "+7 707 684 5132"),
+    "address": os.getenv("LETTER_ADDRESS", "Almaty, Kazakhstan"),
+    "website": os.getenv("LETTER_WEBSITE", "helpinghands.com"),
+}
+
+
+def draw_justified(pdf, text, x, y, width, font, size, color, leading):
+    lines = simpleSplit(text, font, size, width)
+    for index, line in enumerate(lines):
+        words = line.split(" ")
+        if index < len(lines) - 1 and len(words) > 1:
+            words_width = sum(pdfmetrics.stringWidth(w, font, size) for w in words)
+            gap = (width - words_width) / (len(words) - 1)
+            cursor = x
+            for word in words:
+                draw_text(pdf, word, cursor, y, font, size, color)
+                cursor += pdfmetrics.stringWidth(word, font, size) + gap
+        else:
+            draw_text(pdf, line, x, y, font, size, color)
+        y -= leading
+    return y
+
+
+def draw_logo(pdf, cx, cy, r, navy, blue):
+    s = r / 30
+    pdf.setStrokeColor(navy)
+    pdf.setLineWidth(6 * s)
+    pdf.circle(cx, cy, r - 3 * s, stroke=1, fill=0)
+
+    pdf.setFillColor(blue)
+    pdf.circle(cx - 6.5 * s, cy + 5 * s, 8.5 * s, stroke=0, fill=1)
+    pdf.circle(cx + 6.5 * s, cy + 5 * s, 8.5 * s, stroke=0, fill=1)
+    fill_polygon(pdf, [(cx - 14.2 * s, cy + 2.6 * s), (cx + 14.2 * s, cy + 2.6 * s), (cx, cy - 13 * s)], blue)
+
+    pdf.setStrokeColor(navy)
+    pdf.setLineWidth(3.2 * s)
+    pdf.setLineCap(1)
+    pdf.arc(cx - 17 * s, cy - 21 * s, cx + 17 * s, cy + 9 * s, 205, 130)
+
+
+def draw_contact_icon(pdf, cx, cy, kind, navy):
+    white = HexColor("#FFFFFF")
+    pdf.setFillColor(navy)
+    pdf.circle(cx, cy, 13, stroke=0, fill=1)
+    pdf.setFillColor(white)
+    pdf.setStrokeColor(white)
+    if kind == "phone":
+        pdf.setLineWidth(3.4)
+        pdf.setLineCap(1)
+        pdf.arc(cx + 3 - 7, cy + 3 - 7, cx + 3 + 7, cy + 3 + 7, 180, 90)
+        pdf.setFillColor(white)
+        pdf.circle(cx - 4, cy + 3, 2.4, stroke=0, fill=1)
+        pdf.circle(cx + 3, cy - 4, 2.4, stroke=0, fill=1)
+    elif kind == "pin":
+        pdf.circle(cx, cy + 2.2, 5, stroke=0, fill=1)
+        fill_polygon(pdf, [(cx - 4.4, cy + 0.2), (cx + 4.4, cy + 0.2), (cx, cy - 7)], white)
+        pdf.setFillColor(navy)
+        pdf.circle(cx, cy + 2.2, 2, stroke=0, fill=1)
+    elif kind == "mail":
+        pdf.roundRect(cx - 7, cy - 4.6, 14, 9.2, 1.5, stroke=0, fill=1)
+        pdf.setStrokeColor(navy)
+        pdf.setLineWidth(1)
+        pdf.line(cx - 6.2, cy + 3.6, cx, cy - 0.8)
+        pdf.line(cx + 6.2, cy + 3.6, cx, cy - 0.8)
+
+
+def long_date(value):
+    return value.strftime("%B ") + str(value.day) + value.strftime(", %Y")
+
+def build_recommendation_letter_pdf(data) -> bytes:
+    sans = load_font("CertSans", ["DejaVuSans.ttf"], "Helvetica")
+    serif = load_font("CertSerif", ["DejaVuSerif.ttf"], "Times-Roman")
+    script = load_font("CertScript", ["Script.ttf", "DejaVuSerif-Italic.ttf"], serif)
+
+    navy = HexColor(LETTER_NAVY)
+    blue = HexColor(LETTER_BLUE)
+    ink = HexColor(LETTER_TEXT)
+    gray = HexColor(LETTER_GRAY)
+
+    W, H = A4
+    left, right = 60, W - 60
+    width = right - left
+    center = W / 2
+
+    def top(t):
+        return H - t
+
+    buffer = BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=A4)
+
+    # Logo and brand name
+    draw_logo(pdf, center, top(82), 30, navy, blue)
+    brand_size = 17
+    first, second = "HELPING ", "HANDS"
+    w1 = pdfmetrics.stringWidth(first, sans, brand_size)
+    w2 = pdfmetrics.stringWidth(second, sans, brand_size)
+    start = center - (w1 + w2) / 2
+    draw_text(pdf, first, start, top(140), sans, brand_size, navy, fake_bold=True)
+    draw_text(pdf, second, start + w1, top(140), sans, brand_size, blue, fake_bold=True)
+
+    # Title
+    draw_text(pdf, "LETTER OF RECOMMENDATION", center, top(190), sans, 15, navy,
+              align="center", spacing=5.5, fake_bold=True)
+
+    # Recipient and date
+    draw_text(pdf, "Letter to:", left, top(240), sans, 10, ink, fake_bold=True)
+    draw_text(pdf, "Admissions committee or employer", left, top(258), sans, 10, ink, fake_bold=True)
+    draw_text(pdf, "Any organization concerned", left, top(272), sans, 10, ink)
+    draw_text(pdf, "Date:", right, top(240), sans, 10, ink, align="right", fake_bold=True)
+    draw_text(pdf, long_date(datetime.utcnow()), right, top(256), sans, 10, ink, align="right")
+
+    draw_text(pdf, "To Whom It May Concern:", left, top(305), sans, 10, ink, fake_bold=True)
+
+    # Introduction
+    level = data["level"]
+    items = data["items"]
+    intro = (
+        f"This letter confirms that {data['volunteer_name']} has volunteered through the Helping Hands "
+        f"platform, which connects volunteers with local social, environmental and community projects. "
+        f"The volunteer completed {data['total_hours']:g} hours across {len(items)} project(s) and has "
+        f"reached the level \u201c{level['level_name']}\u201d (level {level['level']} of {len(LEVELS)}). "
+        f"The completed projects are listed below."
+    )
+    y = draw_justified(pdf, intro, left, top(330), width, sans, 10, ink, 15)
+
+    # Projects table
+    y -= 12
+    draw_text(pdf, "PROJECT", left, y, sans, 8, navy, spacing=1, fake_bold=True)
+    draw_text(pdf, "ORGANIZER", left + 245, y, sans, 8, navy, spacing=1, fake_bold=True)
+    draw_text(pdf, "DATE", left + 380, y, sans, 8, navy, spacing=1, fake_bold=True)
+    draw_text(pdf, "HOURS", right, y, sans, 8, navy, align="right", spacing=1, fake_bold=True)
+    y -= 6
+    pdf.setStrokeColor(navy)
+    pdf.setLineWidth(0.8)
+    pdf.line(left, y, right, y)
+    y -= 15
+
+    max_rows = 6
+    for item in items[:max_rows]:
+        draw_text(pdf, fit_text(item["project_title"], sans, 9.5, 235), left, y, sans, 9.5, ink)
+        draw_text(pdf, fit_text(item["issuer_name"], sans, 9.5, 125), left + 245, y, sans, 9.5, ink)
+        draw_text(pdf, f"{item['issued_at']:%d.%m.%Y}", left + 380, y, sans, 9.5, ink)
+        draw_text(pdf, f"{float(item['hours']):g}", right, y, sans, 9.5, ink, align="right")
+        y -= 16
+    if len(items) > max_rows:
+        draw_text(pdf, f"... and {len(items) - max_rows} more project(s)", left, y, sans, 9.5, gray)
+        y -= 16
+    pdf.setStrokeColor(HexColor("#D5DAE3"))
+    pdf.setLineWidth(0.5)
+    pdf.line(left, y + 8, right, y + 8)
+
+    # Closing paragraph
+    y -= 14
+    closing = (
+        "The hours above were confirmed by the organizers of each project and recorded as certificates "
+        "on the Helping Hands platform. Every certificate has a unique code that can be verified online. "
+        "This letter was generated automatically from those records and states facts only."
+    )
+    y = draw_justified(pdf, closing, left, y, width, sans, 10, ink, 15)
+
+    # Signature
+    y -= 14
+    draw_text(pdf, "Best regards,", left, y, sans, 10, ink)
+    y -= 34
+    draw_text(pdf, "Helping Hands", left, y, script, 24, blue)
+    y -= 24
+    draw_text(pdf, "Helping Hands Volunteer Platform", left, y, sans, 10, ink, fake_bold=True)
+    y -= 14
+    draw_text(pdf, "Automatically generated document", left, y, sans, 10, ink)
+
+    # Footer
+    pdf.setStrokeColor(navy)
+    pdf.setLineWidth(2.2)
+    pdf.line(left, 100, right, 100)
+
+    columns = [
+        ("phone", [LETTER_CONTACTS["phone"], ""]),
+        ("pin", [part.strip() for part in LETTER_CONTACTS["address"].split(",", 1)]),
+        ("website", [LETTER_CONTACTS["website"]]),
+    ]
+    col_x = [left, left + 140, left + 280]
+    for (kind, lines), x in zip(columns, col_x):
+        draw_contact_icon(pdf, x + 13, 66, kind, navy)
+        text_y = 70
+        for line in lines:
+            if line:
+                draw_text(pdf, fit_text(line, sans, 9, right - (x + 33)), x + 33, text_y, sans, 9, ink)
+            text_y -= 14
+
+    pdf.showPage()
+    pdf.save()
+    return buffer.getvalue()
+
+
+@app.get("/api/users/{user_id}/progress")
+def get_user_progress(user_id: int, current_user_id: int = Depends(get_current_user_id)):
+    if current_user_id != user_id:
+        raise HTTPException(status_code=403, detail="You can only access your own progress")
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            "SELECT COALESCE(SUM(hours), 0) AS total_hours, COUNT(*) AS certificates_count "
+            "FROM certificates WHERE volunteer_id = %s;",
+            (user_id,),
+        )
+        row = cursor.fetchone()
+        info = get_level_info(row["total_hours"])
+        info["certificates_count"] = row["certificates_count"]
+        info["letter_min_hours"] = RECOMMENDATION_MIN_HOURS
+        info["letter_available"] = info["total_hours"] >= RECOMMENDATION_MIN_HOURS
+        return info
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.get("/api/users/{user_id}/recommendation-letter")
+def download_recommendation_letter(user_id: int, current_user_id: int = Depends(get_current_user_id)):
+    if current_user_id != user_id:
+        raise HTTPException(status_code=403, detail="You can only download your own letter")
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT full_name FROM users WHERE user_id = %s;", (user_id,))
+        user = cursor.fetchone()
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        cursor.execute(
+            """
+            SELECT c.hours, c.issued_at, p.title AS project_title,
+                   COALESCE(o.company_name, ou.full_name) AS issuer_name
+            FROM certificates c
+            JOIN projects p ON p.project_id = c.project_id
+            JOIN users ou ON ou.user_id = p.organizer_id
+            LEFT JOIN organizations o ON o.organization_id = p.organization_id
+            WHERE c.volunteer_id = %s
+            ORDER BY c.issued_at;
+            """,
+            (user_id,),
+        )
+        items = cursor.fetchall()
+        total = sum(float(item["hours"]) for item in items)
+        if total < RECOMMENDATION_MIN_HOURS:
+            raise HTTPException(status_code=403, detail="Not enough volunteer hours for a recommendation letter")
+        data = {
+            "volunteer_name": user["full_name"],
+            "total_hours": total,
+            "items": items,
+            "level": get_level_info(total),
+        }
+        return Response(
+            content=build_recommendation_letter_pdf(data),
+            media_type="application/pdf",
+            headers={"Content-Disposition": 'attachment; filename="recommendation-letter.pdf"'},
+        )
     finally:
         cursor.close()
         conn.close()
