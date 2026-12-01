@@ -269,6 +269,8 @@ const dict = {
     access_denied_text: 'This page is not available for your role.',
     access_denied_back: 'Go to my page',
     session_idle: 'You were signed out after 15 minutes without activity.',
+    err_too_many_attempts: (min) => `Too many wrong passwords. Try again in ${min} min.`,
+    err_account_disabled: 'This account is blocked. Contact the administrator.',
 
     ideas_nav: 'Ideas',
     ideas_title: 'Idea Board',
@@ -600,6 +602,8 @@ const dict = {
     access_denied_text: 'Эта страница недоступна для вашей роли.',
     access_denied_back: 'На мою страницу',
     session_idle: 'Вы вышли из аккаунта: 15 минут без активности.',
+    err_too_many_attempts: (min) => `Слишком много неверных паролей. Попробуйте через ${min} мин.`,
+    err_account_disabled: 'Этот аккаунт заблокирован. Обратитесь к администратору.',
 
     ideas_nav: 'Идеи',
     ideas_title: 'Доска идей',
@@ -931,6 +935,8 @@ const dict = {
     access_denied_text: 'Бұл бет сіздің рөліңізге қолжетімсіз.',
     access_denied_back: 'Менің бетіме өту',
     session_idle: '15 минут әрекетсіздіктен кейін аккаунттан шықтыңыз.',
+    err_too_many_attempts: (min) => `Құпиясөз тым көп рет қате терілді. ${min} минуттан кейін қайталаңыз.`,
+    err_account_disabled: 'Бұл аккаунт бұғатталған. Әкімшіге хабарласыңыз.',
 
     ideas_nav: 'Идеялар',
     ideas_title: 'Идеялар тақтасы',

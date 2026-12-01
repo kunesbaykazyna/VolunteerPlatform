@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import psycopg2
@@ -16,6 +16,8 @@ import secrets
 import smtplib
 import ssl
 from urllib.parse import quote
+
+from login_guard import login_guard
 
 security = HTTPBearer()
 logger = logging.getLogger(__name__)
@@ -674,18 +676,35 @@ def change_password(request: ChangePasswordRequest, current_user_id: int = Depen
 
 
 @app.post("/api/login")
-def login_user(request: LoginRequest):
+def login_user(request: LoginRequest, http_request: Request):
+    # Brute-force protection: too many wrong passwords -> blocked for a while
+    client_ip = http_request.client.host if http_request.client else "unknown"
+    guard_key = login_guard.make_key(client_ip, request.email)
+    wait_seconds = login_guard.seconds_blocked(guard_key)
+    if wait_seconds:
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "too_many_attempts", "retry_after_minutes": (wait_seconds + 59) // 60},
+        )
+
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
         cursor.execute(
-            "SELECT user_id, full_name, email, password_hash, role, avatar_url, email_verified FROM users WHERE email = %s;",
+            "SELECT user_id, full_name, email, password_hash, role, avatar_url, email_verified, is_active "
+            "FROM users WHERE email = %s;",
             (request.email,)
         )
         user = cursor.fetchone()
 
         if not user or not verify_password(request.password_hash, user["password_hash"]):
+            login_guard.register_failure(guard_key)
             raise HTTPException(status_code=401, detail="Invalid email or password")
+        login_guard.register_success(guard_key)
+
+        # Blocked (deactivated) accounts cannot sign in. Before, is_active was in the table but never checked.
+        if not user["is_active"]:
+            raise HTTPException(status_code=403, detail="account_disabled")
 
         # Role check: a volunteer cannot sign in through the organizer entrance and the other way round.
         # It runs only AFTER the password is correct, so a stranger cannot find out which role an email has.
