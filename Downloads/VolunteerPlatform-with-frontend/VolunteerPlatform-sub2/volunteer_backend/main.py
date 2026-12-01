@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Header, Depends
+from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import psycopg2
@@ -24,8 +24,9 @@ SECRET_KEY = os.getenv("SECRET_KEY")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 30  # Время жизни сессии (Session Timeout)
 
-# Функция, которая проверяет JWT-токен из заголовка и достает из него user_id
-# Теперь токен считывается через стандартный механизм безопасности FastAPI
+ALLOWED_ROLES = {"volunteer", "organizer", "initiator"}
+
+
 def get_current_user_id(credentials: HTTPAuthorizationCredentials = Depends(security)):
     token = credentials.credentials
     try:
@@ -36,6 +37,7 @@ def get_current_user_id(credentials: HTTPAuthorizationCredentials = Depends(secu
         return user_id
     except JWTError:
         raise HTTPException(status_code=401, detail="Invalid or expired token signature")
+
 
 def create_access_token(data: dict, expires_delta: timedelta = None):
     to_encode = data.copy()
@@ -59,7 +61,6 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     try:
         return pwd_context.verify(plain_password, hashed_password)
     except Exception:
-        # seed users in init.sql have plain placeholder hashes, not bcrypt
         return False
 
 
@@ -71,7 +72,7 @@ class RegisterRequest(BaseModel):
     full_name: str
     email: str
     password_hash: str
-    role: str = 'volunteer'
+    role: str = "volunteer"
     lang: str = "en"
 
 
@@ -80,13 +81,10 @@ class LoginRequest(BaseModel):
     password_hash: str
 
 
-# Схема для обновления профиля
 class ProfileUpdateRequest(BaseModel):
-    # Поля волонтера
     skills: str = None
     bio: str = None
     phone: str = None
-    # Поля организатора
     company_name: str = None
     website: str = None
     description: str = None
@@ -94,7 +92,6 @@ class ProfileUpdateRequest(BaseModel):
     avatar_url: str = None
 
 
-# Схема для изменения статуса заявки
 class StatusUpdateRequest(BaseModel):
     status: str
     rejection_reason: str = None
@@ -121,6 +118,55 @@ class PasswordResetRequest(BaseModel):
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str
+
+
+class ProjectCreateRequest(BaseModel):
+    title: str
+    description: str = None
+    address: str = None
+    city: str = None
+    category: str = "General"
+    start_datetime: str
+    end_datetime: str
+    max_capacity: int
+
+
+class ProjectCancellationRequest(BaseModel):
+    reason: str = None
+
+
+class ProjectApplicationsRequest(BaseModel):
+    is_open: bool
+
+
+# --- Идеялар (3-ші рөл / Idea Board) схемалары ---
+class IdeaCreateRequest(BaseModel):
+    title: str
+    description: str
+    category: str = "General"
+    city: str = "Almaty"
+    suggested_start: str = None
+    suggested_end: str = None
+    suggested_capacity: int = 10
+
+
+class IdeaUpdateRequest(BaseModel):
+    title: str = None
+    description: str = None
+    category: str = None
+    city: str = None
+    suggested_start: str = None
+    suggested_end: str = None
+    suggested_capacity: int = None
+
+
+class IdeaAdoptRequest(BaseModel):
+    address: str = None
+    city: str = None
+    category: str = None
+    start_datetime: str
+    end_datetime: str
+    max_capacity: int = None
 
 
 app = FastAPI(title="Volunteer Platform API")
@@ -316,6 +362,10 @@ def read_root():
 
 @app.post("/api/register")
 def register_user(request: RegisterRequest):
+    role = (request.role or "volunteer").strip().lower()
+    if role not in ALLOWED_ROLES:
+        raise HTTPException(status_code=400, detail="Invalid role. Allowed roles: volunteer, organizer, initiator")
+
     secure_password_hash = hash_password(request.password_hash)
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -323,16 +373,17 @@ def register_user(request: RegisterRequest):
         cursor.execute(
             "INSERT INTO users (full_name, email, password_hash, role, email_verified) "
             "VALUES (%s, %s, %s, %s, false) RETURNING user_id, full_name, email, role;",
-            (request.full_name, request.email, secure_password_hash, request.role)
+            (request.full_name, request.email, secure_password_hash, role)
         )
         new_user = cursor.fetchone()
 
-        # Автоматически создаем пустую запись в таблице профилей в зависимости от роли
-        if request.role == 'volunteer':
-            cursor.execute("INSERT INTO volunteer_profiles (user_id) VALUES (%s);", (new_user['user_id'],))
-        elif request.role == 'organizer':
-            cursor.execute("INSERT INTO organization_profiles (user_id, company_name) VALUES (%s, %s);",
-                           (new_user['user_id'], request.full_name + " Company"))
+        if role == "volunteer":
+            cursor.execute("INSERT INTO volunteer_profiles (user_id) VALUES (%s);", (new_user["user_id"],))
+        elif role == "organizer":
+            cursor.execute(
+                "INSERT INTO organization_profiles (user_id, company_name) VALUES (%s, %s);",
+                (new_user["user_id"], request.full_name + " Company")
+            )
 
         token = create_auth_token(cursor, new_user["user_id"], "email_verification", timedelta(hours=24))
         lang = request.lang if request.lang in AUTH_EMAIL_COPY else "en"
@@ -352,6 +403,9 @@ def register_user(request: RegisterRequest):
         conn.rollback()
         logger.exception("Could not send the registration verification email")
         raise HTTPException(status_code=503, detail="email_delivery_failed") from e
+    except HTTPException:
+        conn.rollback()
+        raise
     except Exception as e:
         conn.rollback()
         raise HTTPException(status_code=400, detail=str(e))
@@ -469,7 +523,7 @@ def request_password_reset(request: EmailRequest):
             )
             conn.commit()
         return {"message": "If this email exists, we sent a link"}
-    except (smtplib.SMTPException, RuntimeError, OSError, ValueError) as e:
+    except (smtplib.SMTPException, RuntimeError, OSError, ValueError):
         conn.rollback()
         logger.exception("Could not send a password reset email")
         return {"message": "If this email exists, we sent a link"}
@@ -610,13 +664,15 @@ def login_user(request: LoginRequest):
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        cursor.execute("SELECT user_id, full_name, email, password_hash, role, avatar_url, email_verified FROM users WHERE email = %s;", (request.email,))
+        cursor.execute(
+            "SELECT user_id, full_name, email, password_hash, role, avatar_url, email_verified FROM users WHERE email = %s;",
+            (request.email,)
+        )
         user = cursor.fetchone()
 
         if not user or not verify_password(request.password_hash, user["password_hash"]):
             raise HTTPException(status_code=401, detail="Invalid email or password")
 
-        # Создаем JWT токен с заданным временем жизни (Session Timeout)
         access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
         access_token = create_access_token(
             data={"sub": user["email"], "role": user["role"], "user_id": user["user_id"]},
@@ -651,25 +707,6 @@ PROJECT_SELECT = """
     FROM projects p
     JOIN users u ON p.organizer_id = u.user_id
 """
-
-
-class ProjectCreateRequest(BaseModel):
-    title: str
-    description: str = None
-    address: str = None
-    city: str = None
-    category: str = 'General'
-    start_datetime: str
-    end_datetime: str
-    max_capacity: int
-
-
-class ProjectCancellationRequest(BaseModel):
-    reason: str = None
-
-
-class ProjectApplicationsRequest(BaseModel):
-    is_open: bool
 
 
 @app.get("/api/projects")
@@ -721,7 +758,7 @@ def create_project(request: ProjectCreateRequest, user_id: int = Depends(get_cur
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
         require_verified_email(user)
-        if not user or user['role'] not in ('organizer', 'admin'):
+        if user["role"] not in ("organizer", "admin"):
             raise HTTPException(status_code=403, detail="Only organizers can create projects")
         cursor.execute(
             """
@@ -735,7 +772,7 @@ def create_project(request: ProjectCreateRequest, user_id: int = Depends(get_cur
         )
         new_project = cursor.fetchone()
         conn.commit()
-        return {"message": "Project created!", "project_id": new_project['project_id']}
+        return {"message": "Project created!", "project_id": new_project["project_id"]}
     except HTTPException:
         conn.rollback()
         raise
@@ -754,8 +791,10 @@ def get_organizer_projects(organizer_id: int, current_user_id: int = Depends(get
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        cursor.execute(PROJECT_SELECT + " WHERE p.organizer_id = %s AND p.deleted_at IS NULL ORDER BY p.start_datetime;",
-                       (organizer_id,))
+        cursor.execute(
+            PROJECT_SELECT + " WHERE p.organizer_id = %s AND p.deleted_at IS NULL ORDER BY p.start_datetime;",
+            (organizer_id,)
+        )
         return cursor.fetchall()
     finally:
         cursor.close()
@@ -895,7 +934,6 @@ def delete_project(project_id: int, current_user_id: int = Depends(get_current_u
         conn.close()
 
 
-# Обновленный эндпоинт: user_id теперь берется безопасно из токена, а не из тела запроса!
 @app.post("/api/projects/{project_id}/apply")
 def apply_for_project(project_id: int, request: ApplyRequest, user_id: int = Depends(get_current_user_id)):
     motivation = request.motivation.strip()
@@ -936,6 +974,7 @@ def apply_for_project(project_id: int, request: ApplyRequest, user_id: int = Dep
         cursor.close()
         conn.close()
 
+
 @app.get("/api/users/{user_id}/applications")
 def get_user_applications(user_id: int, current_user_id: int = Depends(get_current_user_id)):
     if current_user_id != user_id:
@@ -944,21 +983,21 @@ def get_user_applications(user_id: int, current_user_id: int = Depends(get_curre
     cursor = conn.cursor()
     try:
         query = """
-                SELECT r.registration_id, \
-                       r.status, r.motivation, r.rejection_reason, \
-                       p.project_id, \
-                       p.title, \
-                       p.description, \
-                       p.city, \
-                       p.start_datetime, \
-                       p.status AS project_status, \
-                       p.cancellation_reason, \
-                       p.category, \
+                SELECT r.registration_id,
+                       r.status, r.motivation, r.rejection_reason,
+                       p.project_id,
+                       p.title,
+                       p.description,
+                       p.city,
+                       p.start_datetime,
+                       p.status AS project_status,
+                       p.cancellation_reason,
+                       p.category,
                        u.full_name as organizer_name
                 FROM registrations r
                          JOIN projects p ON r.project_id = p.project_id
                          JOIN users u ON p.organizer_id = u.user_id
-                WHERE r.user_id = %s; \
+                WHERE r.user_id = %s;
                 """
         cursor.execute(query, (user_id,))
         applications = cursor.fetchall()
@@ -971,10 +1010,324 @@ def get_user_applications(user_id: int, current_user_id: int = Depends(get_curre
 
 
 # ==========================================
-# НОВЫЕ ЭНДПОИНТЫ ДЛЯ ШАГА 2
+# ИДЕЯЛАР ТАҚТАСЫ (3-РӨЛ / IDEA BOARD) ЭНДПОИНТТАРЫ
 # ==========================================
 
-# 1. Получение профиля пользователя (и базовых данных, и расширенных из таблиц профилей)
+@app.get("/api/ideas")
+def get_ideas(category: str = None, status: str = None, sort: str = "votes"):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        query = """
+            SELECT i.idea_id, i.author_id, i.title, i.description, i.category, i.city,
+                   i.suggested_start, i.suggested_end, i.suggested_capacity,
+                   i.status, i.rejection_reason, i.votes_count,
+                   i.adopted_by_organizer_id, i.created_project_id, i.created_at,
+                   u.full_name AS author_name, u.role AS author_role
+            FROM project_ideas i
+            JOIN users u ON i.author_id = u.user_id
+            WHERE 1=1
+        """
+        params = []
+        if category and category.strip() and category.lower() != "all":
+            query += " AND lower(i.category) = lower(%s)"
+            params.append(category.strip())
+        if status and status.strip():
+            query += " AND i.status = %s"
+            params.append(status.strip())
+
+        if sort == "newest":
+            query += " ORDER BY i.created_at DESC, i.idea_id DESC;"
+        else:
+            query += " ORDER BY i.votes_count DESC, i.created_at DESC;"
+
+        cursor.execute(query, tuple(params))
+        return cursor.fetchall()
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.post("/api/ideas")
+def create_idea(request: IdeaCreateRequest, user_id: int = Depends(get_current_user_id)):
+    title = (request.title or "").strip()
+    description = (request.description or "").strip()
+    if len(title) < 3 or len(title) > 150:
+        raise HTTPException(status_code=400, detail="Title must be between 3 and 150 characters")
+    if len(description) < 10 or len(description) > 2000:
+        raise HTTPException(status_code=400, detail="Description must be between 10 and 2000 characters")
+    if request.suggested_capacity < 1:
+        raise HTTPException(status_code=400, detail="Suggested capacity must be at least 1")
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT user_id, email_verified FROM users WHERE user_id = %s;", (user_id,))
+        user = cursor.fetchone()
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        require_verified_email(user)
+
+        cursor.execute(
+            """
+            INSERT INTO project_ideas (
+                author_id, title, description, category, city,
+                suggested_start, suggested_end, suggested_capacity, status
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'open')
+            RETURNING idea_id, title, status, votes_count, created_at;
+            """,
+            (
+                user_id,
+                title,
+                description,
+                (request.category or "General").strip(),
+                (request.city or "Almaty").strip(),
+                request.suggested_start,
+                request.suggested_end,
+                request.suggested_capacity,
+            ),
+        )
+        created = cursor.fetchone()
+        conn.commit()
+        return {"message": "Idea submitted successfully!", "idea": created}
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.patch("/api/ideas/{idea_id}")
+def update_idea(idea_id: int, request: IdeaUpdateRequest, user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            "SELECT author_id, status FROM project_ideas WHERE idea_id = %s FOR UPDATE;",
+            (idea_id,),
+        )
+        idea = cursor.fetchone()
+        if not idea:
+            raise HTTPException(status_code=404, detail="Idea not found")
+        if idea["author_id"] != user_id:
+            raise HTTPException(status_code=403, detail="Only the idea author can edit this idea")
+        if idea["status"] != "open":
+            raise HTTPException(status_code=400, detail="Only open ideas can be edited")
+
+        supplied = request.dict(exclude_unset=True)
+        updates = []
+        values = []
+
+        if "title" in supplied and supplied["title"] is not None:
+            t = supplied["title"].strip()
+            if len(t) < 3 or len(t) > 150:
+                raise HTTPException(status_code=400, detail="Title must be between 3 and 150 characters")
+            updates.append("title = %s")
+            values.append(t)
+
+        if "description" in supplied and supplied["description"] is not None:
+            d = supplied["description"].strip()
+            if len(d) < 10 or len(d) > 2000:
+                raise HTTPException(status_code=400, detail="Description must be between 10 and 2000 characters")
+            updates.append("description = %s")
+            values.append(d)
+
+        for field in ("category", "city", "suggested_start", "suggested_end", "suggested_capacity"):
+            if field in supplied and supplied[field] is not None:
+                if field == "suggested_capacity" and supplied[field] < 1:
+                    raise HTTPException(status_code=400, detail="Suggested capacity must be at least 1")
+                updates.append(f"{field} = %s")
+                values.append(supplied[field])
+
+        if not updates:
+            raise HTTPException(status_code=400, detail="No valid fields provided for update")
+
+        values.append(idea_id)
+        cursor.execute(
+            f"UPDATE project_ideas SET {', '.join(updates)} WHERE idea_id = %s RETURNING idea_id, title, status, votes_count;",
+            tuple(values),
+        )
+        updated = cursor.fetchone()
+        conn.commit()
+        return {"message": "Idea updated", "idea": updated}
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.delete("/api/ideas/{idea_id}")
+def delete_idea(idea_id: int, user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            "SELECT author_id FROM project_ideas WHERE idea_id = %s FOR UPDATE;",
+            (idea_id,),
+        )
+        idea = cursor.fetchone()
+        if not idea:
+            raise HTTPException(status_code=404, detail="Idea not found")
+        if idea["author_id"] != user_id:
+            raise HTTPException(status_code=403, detail="Only the idea author can delete this idea")
+
+        cursor.execute("DELETE FROM project_ideas WHERE idea_id = %s;", (idea_id,))
+        conn.commit()
+        return {"message": "Idea deleted"}
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.post("/api/ideas/{idea_id}/vote")
+def toggle_idea_vote(idea_id: int, user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT user_id, email_verified FROM users WHERE user_id = %s;", (user_id,))
+        user = cursor.fetchone()
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        require_verified_email(user)
+
+        cursor.execute("SELECT idea_id, status FROM project_ideas WHERE idea_id = %s;", (idea_id,))
+        idea = cursor.fetchone()
+        if not idea:
+            raise HTTPException(status_code=404, detail="Idea not found")
+        if idea["status"] != "open":
+            raise HTTPException(status_code=400, detail="Voting is allowed only on open ideas")
+
+        cursor.execute(
+            "SELECT vote_id FROM idea_votes WHERE idea_id = %s AND user_id = %s;",
+            (idea_id, user_id),
+        )
+        existing = cursor.fetchone()
+
+        if existing:
+            cursor.execute("DELETE FROM idea_votes WHERE vote_id = %s;", (existing["vote_id"],))
+            voted = False
+        else:
+            cursor.execute(
+                "INSERT INTO idea_votes (idea_id, user_id) VALUES (%s, %s);",
+                (idea_id, user_id),
+            )
+            voted = True
+
+        cursor.execute("SELECT votes_count FROM project_ideas WHERE idea_id = %s;", (idea_id,))
+        votes_count = cursor.fetchone()["votes_count"]
+        conn.commit()
+        return {"idea_id": idea_id, "voted": voted, "votes_count": votes_count}
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.post("/api/ideas/{idea_id}/adopt")
+def adopt_idea_into_project(idea_id: int, request: IdeaAdoptRequest, user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT role, email_verified FROM users WHERE user_id = %s;", (user_id,))
+        organizer = cursor.fetchone()
+        if not organizer:
+            raise HTTPException(status_code=404, detail="User not found")
+        require_verified_email(organizer)
+        if organizer["role"] not in ("organizer", "admin"):
+            raise HTTPException(status_code=403, detail="Only organizers can adopt ideas into projects")
+
+        cursor.execute(
+            "SELECT * FROM project_ideas WHERE idea_id = %s FOR UPDATE;",
+            (idea_id,),
+        )
+        idea = cursor.fetchone()
+        if not idea:
+            raise HTTPException(status_code=404, detail="Idea not found")
+        if idea["status"] != "open":
+            raise HTTPException(status_code=400, detail="Only open ideas can be adopted")
+
+        capacity = request.max_capacity if request.max_capacity is not None else idea["suggested_capacity"]
+        if capacity < 1:
+            raise HTTPException(status_code=400, detail="max_capacity must be at least 1")
+
+        cursor.execute(
+            """
+            INSERT INTO projects (
+                organizer_id, title, description, address, city, category,
+                start_datetime, end_datetime, max_capacity, status
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'open')
+            RETURNING project_id;
+            """,
+            (
+                user_id,
+                idea["title"],
+                idea["description"],
+                request.address,
+                (request.city or idea["city"]),
+                (request.category or idea["category"]),
+                request.start_datetime,
+                request.end_datetime,
+                capacity,
+            ),
+        )
+        created_project = cursor.fetchone()
+
+        cursor.execute(
+            """
+            UPDATE project_ideas
+            SET status = 'adopted',
+                adopted_by_organizer_id = %s,
+                created_project_id = %s
+            WHERE idea_id = %s;
+            """,
+            (user_id, created_project["project_id"], idea_id),
+        )
+
+        conn.commit()
+        return {
+            "message": "Idea adopted into project!",
+            "idea_id": idea_id,
+            "project_id": created_project["project_id"],
+        }
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        cursor.close()
+        conn.close()
+
+
+# ==========================================
+# ПРОФИЛЬ ЖӘНЕ ОРГАНИЗАТОР ӨТІНІМДЕРІ
+# ==========================================
+
 @app.get("/api/profile/{user_id}")
 def get_user_profile(user_id: int, current_user_id: int = Depends(get_current_user_id)):
     if current_user_id != user_id:
@@ -982,24 +1335,26 @@ def get_user_profile(user_id: int, current_user_id: int = Depends(get_current_us
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        # Узнаем роль пользователя
-        cursor.execute("SELECT user_id, full_name, email, role, phone, avatar_url FROM users WHERE user_id = %s;", (user_id,))
+        cursor.execute(
+            "SELECT user_id, full_name, email, role, phone, avatar_url FROM users WHERE user_id = %s;",
+            (user_id,)
+        )
         user = cursor.fetchone()
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
 
         profile_data = dict(user)
 
-        # Подтягиваем данные из профиля в зависимости от роли
-        if user['role'] == 'volunteer':
+        if user["role"] == "volunteer":
             cursor.execute("SELECT skills, bio, phone FROM volunteer_profiles WHERE user_id = %s;", (user_id,))
             vol_profile = cursor.fetchone()
             if vol_profile:
                 profile_data.update(vol_profile)
-        elif user['role'] == 'organizer':
+        elif user["role"] == "organizer":
             cursor.execute(
                 "SELECT company_name, website, description, contact_phone FROM organization_profiles WHERE user_id = %s;",
-                (user_id,))
+                (user_id,)
+            )
             org_profile = cursor.fetchone()
             if org_profile:
                 profile_data.update(org_profile)
@@ -1014,7 +1369,6 @@ def get_user_profile(user_id: int, current_user_id: int = Depends(get_current_us
         conn.close()
 
 
-# 2. Обновление профиля пользователя
 @app.put("/api/profile/{user_id}")
 def update_user_profile(user_id: int, request: ProfileUpdateRequest,
                         current_user_id: int = Depends(get_current_user_id)):
@@ -1029,24 +1383,24 @@ def update_user_profile(user_id: int, request: ProfileUpdateRequest,
             raise HTTPException(status_code=404, detail="User not found")
 
         supplied = request.dict(exclude_unset=True)
-        if 'avatar_url' in supplied:
-            avatar = supplied['avatar_url']
+        if "avatar_url" in supplied:
+            avatar = supplied["avatar_url"]
             if avatar is not None:
-                allowed = ('data:image/jpeg;base64,', 'data:image/png;base64,', 'data:image/webp;base64,')
+                allowed = ("data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,")
                 if not avatar.startswith(allowed) or len(avatar) > 300000:
                     raise HTTPException(status_code=400, detail="Avatar must be a valid JPEG, PNG or WebP image under 300 KB")
             cursor.execute("UPDATE users SET avatar_url = %s WHERE user_id = %s;", (avatar, user_id))
 
         profile_fields = {
-            'volunteer': ('volunteer_profiles', ('skills', 'bio', 'phone')),
-            'organizer': ('organization_profiles', ('company_name', 'website', 'description', 'contact_phone')),
+            "volunteer": ("volunteer_profiles", ("skills", "bio", "phone")),
+            "organizer": ("organization_profiles", ("company_name", "website", "description", "contact_phone")),
         }
-        if user['role'] in profile_fields:
-            table, allowed_fields = profile_fields[user['role']]
+        if user["role"] in profile_fields:
+            table, allowed_fields = profile_fields[user["role"]]
             updates = [(field, supplied[field]) for field in allowed_fields
                        if field in supplied and supplied[field] is not None]
             if updates:
-                assignments = ', '.join(f"{field} = %s" for field, _ in updates)
+                assignments = ", ".join(f"{field} = %s" for field, _ in updates)
                 values = [value for _, value in updates]
                 cursor.execute(
                     f"UPDATE {table} SET {assignments} WHERE user_id = %s;",
@@ -1066,7 +1420,6 @@ def update_user_profile(user_id: int, request: ProfileUpdateRequest,
         conn.close()
 
 
-# 3. Организатор: просмотр всех заявок на свои проекты
 @app.get("/api/organizers/{organizer_id}/applications")
 def get_organizer_applications(organizer_id: int, current_user_id: int = Depends(get_current_user_id)):
     if current_user_id != organizer_id:
@@ -1095,14 +1448,13 @@ def get_organizer_applications(organizer_id: int, current_user_id: int = Depends
         conn.close()
 
 
-# 4. Организатор: управление заявкой (принять / отклонить)
 @app.put("/api/applications/{registration_id}/status")
 def update_application_status(registration_id: int, request: StatusUpdateRequest,
                               current_user_id: int = Depends(get_current_user_id)):
-    if request.status not in ['confirmed', 'cancelled', 'pending']:
+    if request.status not in ["confirmed", "cancelled", "pending"]:
         raise HTTPException(status_code=400, detail="Invalid status value")
-    if request.status == 'cancelled':
-        reason = (request.rejection_reason or '').strip()
+    if request.status == "cancelled":
+        reason = (request.rejection_reason or "").strip()
         if len(reason) < 5 or len(reason) > 500:
             raise HTTPException(status_code=400, detail="Rejection reason must be between 5 and 500 characters")
 
@@ -1124,7 +1476,7 @@ def update_application_status(registration_id: int, request: StatusUpdateRequest
         if application["organizer_id"] != current_user_id:
             raise HTTPException(status_code=403, detail="Only the project organizer can change this application")
 
-        reason = (request.rejection_reason or '').strip() if request.status == 'cancelled' else None
+        reason = (request.rejection_reason or "").strip() if request.status == "cancelled" else None
         cursor.execute(
             "UPDATE registrations SET status = %s, rejection_reason = %s WHERE registration_id = %s RETURNING registration_id, status, rejection_reason;",
             (request.status, reason, registration_id)
@@ -1155,7 +1507,6 @@ def remove_volunteer_application(registration_id: int, current_user_id: int = De
             raise HTTPException(status_code=404, detail="Application not found")
         if application["user_id"] != current_user_id:
             raise HTTPException(status_code=403, detail="You can only withdraw your own application")
-        # Удаляем запись из таблицы регистраций/заявок по ID заявки
         cursor.execute("DELETE FROM registrations WHERE registration_id = %s;", (registration_id,))
         conn.commit()
         return {"message": "Volunteer application successfully deleted"}
