@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import api from './api'
 import dict, { LANGS, LOCALES } from './i18n'
 import { AppContext } from './context'
+import useIdleLogout from './useIdleLogout'
 
 const THEMES = ['green', 'pink', 'dark']
 
@@ -80,6 +81,7 @@ export default function AppProvider({ children }) {
   const logout = useCallback(() => {
     localStorage.removeItem('token')
     localStorage.removeItem('user')
+    localStorage.removeItem('lastActivity')
     setUser(null)
   }, [])
 
@@ -116,6 +118,14 @@ export default function AppProvider({ children }) {
     window.addEventListener('auth:expired', onExpired)
     return () => window.removeEventListener('auth:expired', onExpired)
   }, [lang, logout, navigate, showToast])
+
+  // session timeout: sign out after 15 minutes without activity
+  const onIdle = useCallback(() => {
+    logout()
+    showToast(dict[lang].session_idle, 'error')
+    navigate('/auth')
+  }, [lang, logout, navigate, showToast])
+  useIdleLogout(Boolean(user), onIdle)
 
   const value = useMemo(() => {
     const t = (key, ...args) => {
