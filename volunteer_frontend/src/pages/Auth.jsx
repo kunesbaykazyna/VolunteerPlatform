@@ -103,6 +103,14 @@ export default function Auth() {
         setError(t('err_wrong_role', t(ROLE_TITLE[detail.actual_role] || detail.actual_role)))
         return
       }
+      if (detail?.code === 'too_many_attempts') {
+        setError(t('err_too_many_attempts', detail.retry_after_minutes))
+        return
+      }
+      if (detail === 'account_disabled') {
+        setError(t('err_account_disabled'))
+        return
+      }
       if (err.response?.status === 401) setError(t('err_login'))
       else if (detail === 'email_delivery_failed') setError(t('email_delivery_failed'))
       else if (detail === 'invalid_invite_code') setError(lt('err_invite'))
