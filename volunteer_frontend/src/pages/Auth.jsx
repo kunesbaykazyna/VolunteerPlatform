@@ -107,6 +107,10 @@ export default function Auth() {
         setError(t('err_too_many_attempts', detail.retry_after_minutes))
         return
       }
+      if (detail === 'already_exists') {
+        setError(t('err_email_taken'))
+        return
+      }
       if (detail === 'account_disabled') {
         setError(t('err_account_disabled'))
         return

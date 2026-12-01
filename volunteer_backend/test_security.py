@@ -5,7 +5,9 @@ import unittest
 from fastapi import HTTPException
 
 from login_guard import LoginGuard
-from main import ensure_login_role
+import psycopg2.errors
+
+from main import ensure_login_role, safe_error_detail
 
 
 class LoginRoleTests(unittest.TestCase):
@@ -62,6 +64,21 @@ class LoginGuardTests(unittest.TestCase):
         self.guard.register_success(self.key)
         self.guard.register_failure(self.key, now=1001)
         self.assertEqual(self.guard.seconds_blocked(self.key, now=1002), 0)
+
+
+class SafeErrorTests(unittest.TestCase):
+    def test_database_details_are_hidden(self):
+        error = Exception('relation "users" does not exist\nLINE 1: SELECT * FROM users')
+        with self.assertLogs("main", level="ERROR"):
+            self.assertEqual(safe_error_detail(error), "request_failed")
+
+    def test_duplicate_becomes_simple_code(self):
+        with self.assertLogs("main", level="ERROR"):
+            self.assertEqual(safe_error_detail(psycopg2.errors.UniqueViolation("duplicate key")), "already_exists")
+
+    def test_our_trigger_message_is_kept(self):
+        error = psycopg2.errors.RaiseException("Project 5 is full (max capacity 10)\nCONTEXT: PL/pgSQL")
+        self.assertEqual(safe_error_detail(error), "Project 5 is full (max capacity 10)")
 
 
 if __name__ == "__main__":

@@ -195,11 +195,14 @@ The team database is hosted on **Neon** so every team member works with the same
 
 ## 🔐 Environment Variables
 
+A template with every variable is in `volunteer_backend/.env.example`. Copy it to `.env` and fill in your values (`.env` is in `.gitignore` and must never be committed).
+
 | Variable | Required | Description |
 |---|---|---|
 | `DATABASE_URL` | Yes | PostgreSQL connection string: Neon URL (`postgresql://...?sslmode=require`) or local (`postgresql://postgres:<password>@localhost:5432/volunteer_db`, or `postgresql://localhost:5432/volunteer_db` on macOS without password). URL-encode special characters in passwords (`@` → `%40`). |
 | `SECRET_KEY` | Yes | Long random string used to sign JWT login tokens. Generate one with `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`. Changing it logs out all users. |
-| `FRONTEND_URL` | Yes (for emails) | Frontend URL used to build email links. Local value: `http://localhost:5173`. |
+| `FRONTEND_URL` | Yes (for emails) | Frontend URL used to build email links and as the allowed CORS origin. Local value: `http://localhost:5173`. |
+| `CORS_ORIGINS` | No | Frontend addresses that may call the API, separated by commas. Default: the value of `FRONTEND_URL`. |
 | `SMTP_HOST` | Yes (for emails) | SMTP host, e.g. `sandbox.smtp.mailtrap.io` (Mailtrap) or `smtp.gmail.com` (Gmail). |
 | `SMTP_PORT` | Yes (for emails) | `2525` or `587` for STARTTLS, or `465` for implicit TLS. |
 | `SMTP_USER` | Yes (for emails) | SMTP username. |
