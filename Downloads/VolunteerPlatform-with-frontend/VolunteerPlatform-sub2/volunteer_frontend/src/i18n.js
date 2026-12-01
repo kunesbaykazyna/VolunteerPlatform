@@ -268,6 +268,7 @@ const dict = {
     access_denied_title: 'Access denied',
     access_denied_text: 'This page is not available for your role.',
     access_denied_back: 'Go to my page',
+    session_idle: 'You were signed out after 15 minutes without activity.',
 
     ideas_nav: 'Ideas',
     ideas_title: 'Idea Board',
@@ -598,6 +599,7 @@ const dict = {
     access_denied_title: 'Доступ запрещён',
     access_denied_text: 'Эта страница недоступна для вашей роли.',
     access_denied_back: 'На мою страницу',
+    session_idle: 'Вы вышли из аккаунта: 15 минут без активности.',
 
     ideas_nav: 'Идеи',
     ideas_title: 'Доска идей',
@@ -928,6 +930,7 @@ const dict = {
     access_denied_title: 'Кіруге рұқсат жоқ',
     access_denied_text: 'Бұл бет сіздің рөліңізге қолжетімсіз.',
     access_denied_back: 'Менің бетіме өту',
+    session_idle: '15 минут әрекетсіздіктен кейін аккаунттан шықтыңыз.',
 
     ideas_nav: 'Идеялар',
     ideas_title: 'Идеялар тақтасы',
