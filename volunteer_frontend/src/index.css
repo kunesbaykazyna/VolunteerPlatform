@@ -266,6 +266,8 @@ body, .header, .brand-mark, .card, .stat, .info-box, input, select, textarea, .l
 .admin-table tbody tr:hover { background: var(--soft); }
 .admin-table .status { padding: 3px 12px; font-size: 0.8rem; white-space: nowrap; }
 .admin-actions { display: flex; gap: 8px; justify-content: flex-end; white-space: nowrap; }
+.admin-actions-cell { width: 1%; }
+.admin-nowrap { white-space: nowrap; }
 .admin-empty { padding: 32px; text-align: center; }
 
 /* global search */
