@@ -3,6 +3,7 @@ import { useApp } from '../context'
 import { errorText } from '../api'
 import Icon from '../components/Icon'
 import { startVerificationCooldown } from '../authHelpers'
+import { passwordQuality } from './AuthFlows'
 
 const LOCAL = {
   en: {
@@ -68,6 +69,11 @@ export default function Auth() {
       setError(t('err_fill'))
       return
     }
+    // Registration uses the same password rule as reset/change: 8+ characters, a letter and a digit
+    if (tab === 'register' && passwordQuality(form.password) === 'password_strength_weak') {
+      setError(t('password_weak'))
+      return
+    }
     if (tab === 'register' && role === 'organizer') {
       if (orgMode === 'create' && !form.company_name.trim()) {
         setError(t('err_fill'))
@@ -105,6 +111,10 @@ export default function Auth() {
       }
       if (detail?.code === 'too_many_attempts') {
         setError(t('err_too_many_attempts', detail.retry_after_minutes))
+        return
+      }
+      if (detail === 'weak_password') {
+        setError(t('password_weak'))
         return
       }
       if (detail === 'already_exists') {
@@ -201,7 +211,13 @@ export default function Auth() {
         </label>
         <label className="field">
           <span className="field-label">{t('password')}</span>
-          <input type="password" value={form.password} onChange={set('password')} autoComplete={tab === 'login' ? 'current-password' : 'new-password'} />
+          <input type="password" value={form.password} onChange={set('password')} autoComplete={tab === 'login' ? 'current-password' : 'new-password'} minLength={tab === 'register' ? 8 : undefined} />
+          {tab === 'register' && (
+            <span className="password-strength">
+              {t('password_requirements')}
+              {form.password && ` · ${t('password_strength')}: ${t(passwordQuality(form.password))}`}
+            </span>
+          )}
         </label>
         {tab === 'login' && <a className="link-btn" href="#/forgot-password">{t('forgot_password')}</a>}
 

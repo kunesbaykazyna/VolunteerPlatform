@@ -569,6 +569,8 @@ def register_user(request: RegisterRequest):
     if request.role not in ALLOWED_ROLES:
         raise HTTPException(status_code=400, detail="Invalid role. Allowed roles: volunteer, organizer, initiator")
 
+    # Same password rule as for password reset and change: at least 8 characters, a letter and a digit
+    validate_new_password(request.password_hash)
     secure_password_hash = hash_password(request.password_hash)
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -2128,7 +2130,13 @@ def font_supports(font_name, text):
     try:
         cmap = pdfmetrics.getFont(font_name).face.charToGlyph
     except AttributeError:
-        return True
+        # Built-in PDF fonts (Helvetica, Times-Roman) have Latin letters only,
+        # so a Cyrillic or Kazakh name would come out as "NO GLYPH" boxes.
+        try:
+            text.encode("latin-1")
+            return True
+        except UnicodeEncodeError:
+            return False
     return all(ord(ch) in cmap for ch in text if not ch.isspace())
 
 

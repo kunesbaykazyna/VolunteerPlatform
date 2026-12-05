@@ -157,7 +157,7 @@ export function ForgotPasswordPage() {
   )
 }
 
-function passwordQuality(password) {
+export function passwordQuality(password) {
   if (!password) return ''
   const meetsRequirements = password.length >= 8 && /\p{L}/u.test(password) && /\p{N}/u.test(password)
   if (!meetsRequirements) return 'password_strength_weak'

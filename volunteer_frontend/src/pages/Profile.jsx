@@ -19,7 +19,7 @@ const LOCAL = {
   en: {
     super_only_company: 'Company details can only be edited by the super organizer.',
     super_role: 'Super organizer',
-    member_role: 'Organizer',
+    member_role: 'Company organizer',
   },
   ru: {
     super_only_company: 'Общие данные компании может изменять только главный (супер) организатор.',
@@ -242,7 +242,8 @@ export default function Profile() {
           <div className="profile-meta">
             <h2 className="profile-name">{profile.full_name}</h2>
             <div className="card-badges">
-              <span className="status">{t(`role_${profile.role}`)}</span>
+              {/* an organizer in a company gets one badge with the company role, not "Organizer" twice */}
+              {!profile.org_role && <span className="status">{t(`role_${profile.role}`)}</span>}
               {profile.org_role && (
                 <span className={`status ${profile.org_role === 'super_organizer' ? 'status-confirmed' : ''}`}>
                   {profile.org_role === 'super_organizer' ? lt('super_role') : lt('member_role')}
