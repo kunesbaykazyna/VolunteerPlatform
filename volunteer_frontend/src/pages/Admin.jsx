@@ -299,12 +299,13 @@ export default function Admin() {
                   <td>
                     <span className={u.is_active ? 'status status-confirmed' : 'status status-cancelled'}>{u.is_active ? t('admin_active') : t('admin_blocked')}</span>
                   </td>
-                  <td>{fmtDate(u.created_at)}</td>
-                  <td className="admin-actions">
+                  <td className="admin-nowrap">{fmtDate(u.created_at)}</td>
+                  <td className="admin-actions-cell"><div className="admin-actions">
                     <button type="button" className="btn btn-outline btn-xs" onClick={() => setEditing({ kind: 'users', item: u })}>{t('edit')}</button>
                     {u.user_id !== user?.user_id && (
                       <button type="button" className="btn btn-danger btn-xs" onClick={() => setDeleting({ kind: 'users', item: u })}>{t('delete')}</button>
                     )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -316,9 +317,10 @@ export default function Admin() {
                   <td>{categoryLabel(t, p.category)}</td>
                   <td><span className="status">{t(`admin_pst_${p.status}`)}</span></td>
                   <td>{p.applications} / {p.max_capacity}</td>
-                  <td className="admin-actions">
+                  <td className="admin-actions-cell"><div className="admin-actions">
                     <button type="button" className="btn btn-outline btn-xs" onClick={() => setEditing({ kind: 'projects', item: p })}>{t('edit')}</button>
                     <button type="button" className="btn btn-danger btn-xs" onClick={() => setDeleting({ kind: 'projects', item: p })}>{t('delete')}</button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -330,9 +332,10 @@ export default function Admin() {
                   <td>{categoryLabel(t, i.category)}</td>
                   <td><span className={i.status === 'adopted' ? 'status status-confirmed' : i.status === 'rejected' ? 'status status-cancelled' : 'status'}>{t(`admin_ist_${i.status}`)}</span></td>
                   <td>{i.votes_count}</td>
-                  <td className="admin-actions">
+                  <td className="admin-actions-cell"><div className="admin-actions">
                     <button type="button" className="btn btn-outline btn-xs" onClick={() => setEditing({ kind: 'ideas', item: i })}>{t('edit')}</button>
                     <button type="button" className="btn btn-danger btn-xs" onClick={() => setDeleting({ kind: 'ideas', item: i })}>{t('delete')}</button>
+                    </div>
                   </td>
                 </tr>
               ))}
