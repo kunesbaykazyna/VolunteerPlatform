@@ -411,6 +411,7 @@ def get_user_org_membership(cursor, user_id: int):
         """
         SELECT om.organization_id, om.org_role, om.status AS org_status,
                o.company_name, o.website, o.description, o.contact_phone,
+               o.verification_status AS org_verification, o.verification_note AS org_verification_note,
                CASE WHEN om.org_role = 'super_organizer' THEN o.invite_code ELSE NULL END AS invite_code
         FROM organization_members om
         JOIN organizations o ON o.organization_id = om.organization_id
@@ -437,6 +438,7 @@ def serialize_user_payload(cursor, user_row):
                 "organization_id": member["organization_id"],
                 "org_role": member["org_role"],
                 "org_status": member["org_status"],
+                "org_verification": member["org_verification"],
                 "company_name": member["company_name"],
             })
     return payload
@@ -549,6 +551,25 @@ def ensure_project_management_schema():
                     );
                     """
                 )
+                # Organization verification by the admin. Existing companies stay approved (DEFAULT),
+                # companies registered from now on start as 'pending' (see register_user).
+                cursor.execute(
+                    "ALTER TABLE public.organizations "
+                    "ADD COLUMN IF NOT EXISTS verification_status varchar(20) NOT NULL DEFAULT 'approved', "
+                    "ADD COLUMN IF NOT EXISTS verification_note text, "
+                    "ADD COLUMN IF NOT EXISTS verified_at timestamp without time zone;"
+                )
+                cursor.execute(
+                    """
+                    DO $$
+                    BEGIN
+                        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'organizations_verification_status_check') THEN
+                            ALTER TABLE public.organizations ADD CONSTRAINT organizations_verification_status_check
+                                CHECK (verification_status IN ('pending', 'approved', 'rejected'));
+                        END IF;
+                    END $$;
+                    """
+                )
                 # Idea Board (initiator role, ideas, votes). The migration file is idempotent,
                 # so running it on every startup is safe and keeps every database in sync.
                 ideas_sql = os.path.join(os.path.dirname(os.path.abspath(__file__)), "migrations", "004_project_ideas.sql")
@@ -628,8 +649,8 @@ def register_user(request: RegisterRequest):
                 company = (request.company_name or "").strip() or (request.full_name + " Company")
                 cursor.execute(
                     """
-                    INSERT INTO organizations (company_name, invite_code)
-                    VALUES (%s, %s) RETURNING organization_id;
+                    INSERT INTO organizations (company_name, invite_code, verification_status)
+                    VALUES (%s, %s, 'pending') RETURNING organization_id;
                     """,
                     (company, generate_invite_code()),
                 )
@@ -1124,6 +1145,9 @@ def create_project(request: ProjectCreateRequest, user_id: int = Depends(get_cur
         if user['role'] == 'organizer':
             if not member or member["org_status"] != "active":
                 raise HTTPException(status_code=403, detail="Your organization membership is pending approval")
+            if member["org_verification"] != "approved":
+                # a new company must be checked by the admin before it can publish projects
+                raise HTTPException(status_code=403, detail="organization_not_verified")
         org_id = member["organization_id"] if member else None
 
         cursor.execute(
@@ -1652,6 +1676,9 @@ def adopt_idea_into_project(idea_id: int, request: IdeaAdoptRequest, user_id: in
         if organizer["role"] == "organizer":
             if not member or member["org_status"] != "active":
                 raise HTTPException(status_code=403, detail="Your organization membership is pending approval")
+            if member["org_verification"] != "approved":
+                # a new company must be checked by the admin before it can publish projects
+                raise HTTPException(status_code=403, detail="organization_not_verified")
         org_id = member["organization_id"] if member else None
 
         capacity = request.max_capacity if request.max_capacity is not None else idea["suggested_capacity"]
@@ -1832,7 +1859,8 @@ def list_org_members(current_user_id: int = Depends(get_current_user_id)):
         if not me:
             return {"organization": None, "members": []}
         if me["org_status"] != "active":
-            return {"organization": {"company_name": me["company_name"], "org_role": me["org_role"], "org_status": me["org_status"]}, "members": []}
+            return {"organization": {"company_name": me["company_name"], "org_role": me["org_role"], "org_status": me["org_status"],
+                                     "org_verification": me["org_verification"], "org_verification_note": me["org_verification_note"]}, "members": []}
         cursor.execute(
             """
             SELECT u.user_id, u.full_name, u.email, u.avatar_url,
@@ -2899,6 +2927,7 @@ def admin_stats(user_id: int = Depends(get_current_user_id)):
             ("applications", "SELECT COUNT(*) AS n FROM registrations;"),
             ("ideas", "SELECT COUNT(*) AS n FROM project_ideas;"),
             ("organizations", "SELECT COUNT(*) AS n FROM organizations;"),
+            ("organizations_pending", "SELECT COUNT(*) AS n FROM organizations WHERE verification_status = 'pending';"),
             ("certificates", "SELECT COUNT(*) AS n FROM certificates;"),
         ):
             cursor.execute(sql)
@@ -3238,6 +3267,128 @@ def admin_delete_idea(idea_id: int, user_id: int = Depends(get_current_user_id))
         conn.close()
 
 
+
+# ---------- Organizations: Read / verify (Update) / Delete ----------
+# New companies start as 'pending' and cannot publish projects until the admin approves them.
+
+ORG_VERIFICATION = ("pending", "approved", "rejected")
+
+
+class AdminOrganizationUpdate(BaseModel):
+    company_name: Optional[str] = None
+    website: Optional[str] = None
+    description: Optional[str] = None
+    verification_status: Optional[str] = None
+    verification_note: Optional[str] = None
+
+
+@app.get("/api/admin/organizations")
+def admin_list_organizations(q: Optional[str] = None, status: Optional[str] = None, user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        require_admin(cursor, user_id)
+        where, params = [], []
+        if q:
+            where.append("(o.company_name ILIKE %s OR o.website ILIKE %s OR su.email ILIKE %s)")
+            params += [f"%{q.strip()}%"] * 3
+        if status:
+            where.append("o.verification_status = %s")
+            params.append(status)
+        cursor.execute(
+            "SELECT o.organization_id, o.company_name, o.website, o.description, o.invite_code, "
+            "o.verification_status, o.verification_note, o.verified_at, o.created_at, "
+            "su.full_name AS owner_name, su.email AS owner_email, "
+            "(SELECT COUNT(*) FROM organization_members m WHERE m.organization_id = o.organization_id) AS members_count, "
+            "(SELECT COUNT(*) FROM projects p WHERE p.organization_id = o.organization_id AND p.deleted_at IS NULL) AS projects_count "
+            "FROM organizations o "
+            "LEFT JOIN organization_members sm ON sm.organization_id = o.organization_id AND sm.org_role = 'super_organizer' AND sm.status = 'active' "
+            "LEFT JOIN users su ON su.user_id = sm.user_id "
+            + ("WHERE " + " AND ".join(where) + " " if where else "")
+            + "ORDER BY (o.verification_status = 'pending') DESC, o.created_at DESC LIMIT 500;",
+            params,
+        )
+        return cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.put("/api/admin/organizations/{organization_id}")
+def admin_update_organization(organization_id: int, request: AdminOrganizationUpdate, user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        require_admin(cursor, user_id)
+        fields, params = [], []
+        if request.company_name is not None:
+            if not request.company_name.strip():
+                raise HTTPException(status_code=400, detail="Company name cannot be empty")
+            fields.append("company_name = %s"); params.append(request.company_name.strip())
+        for name in ("website", "description"):
+            value = getattr(request, name)
+            if value is not None:
+                fields.append(f"{name} = %s"); params.append(value.strip() or None)
+        if request.verification_status is not None:
+            if request.verification_status not in ORG_VERIFICATION:
+                raise HTTPException(status_code=400, detail="Invalid verification status")
+            fields.append("verification_status = %s"); params.append(request.verification_status)
+            fields.append("verified_at = CASE WHEN %s = 'pending' THEN NULL ELSE CURRENT_TIMESTAMP END")
+            params.append(request.verification_status)
+        if request.verification_note is not None:
+            fields.append("verification_note = %s"); params.append(request.verification_note.strip() or None)
+        if not fields:
+            raise HTTPException(status_code=400, detail="Nothing to update")
+        params.append(organization_id)
+        cursor.execute(
+            f"UPDATE organizations SET {', '.join(fields)} WHERE organization_id = %s "
+            "RETURNING organization_id, company_name, website, description, verification_status, verification_note, verified_at;",
+            params,
+        )
+        row = cursor.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Organization not found")
+        conn.commit()
+        return row
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.delete("/api/admin/organizations/{organization_id}")
+def admin_delete_organization(organization_id: int, user_id: int = Depends(get_current_user_id)):
+    """Deletes the company with its projects. Member accounts stay; they simply have no company any more."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        require_admin(cursor, user_id)
+        # registrations.project_id is ON DELETE RESTRICT, so applications go first (certificates cascade with them)
+        cursor.execute(
+            "DELETE FROM registrations WHERE project_id IN (SELECT project_id FROM projects WHERE organization_id = %s);",
+            (organization_id,),
+        )
+        cursor.execute("DELETE FROM projects WHERE organization_id = %s;", (organization_id,))
+        cursor.execute("DELETE FROM organizations WHERE organization_id = %s RETURNING organization_id;", (organization_id,))
+        if not cursor.fetchone():
+            raise HTTPException(status_code=404, detail="Organization not found")
+        conn.commit()
+        return {"deleted": organization_id}
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
+    finally:
+        cursor.close()
+        conn.close()
+
 # ==========================================
 # GLOBAL SEARCH: projects + ideas + organizations
 # ==========================================
@@ -3306,7 +3457,8 @@ def global_search(q: str = "", types: Optional[str] = None, limit: int = 8):
                        (SELECT COUNT(*) FROM projects p
                          WHERE p.organization_id = o.organization_id AND p.deleted_at IS NULL) AS projects_count
                 FROM organizations o
-                WHERE o.company_name ILIKE %s OR o.description ILIKE %s OR o.website ILIKE %s
+                WHERE o.verification_status = 'approved'
+                  AND (o.company_name ILIKE %s OR o.description ILIKE %s OR o.website ILIKE %s)
                 ORDER BY (o.company_name ILIKE %s) DESC, o.company_name
                 LIMIT %s;
                 """,

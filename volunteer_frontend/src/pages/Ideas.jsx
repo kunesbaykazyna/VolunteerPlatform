@@ -160,7 +160,7 @@ export default function Ideas({ mine = false }) {
       setAdoptingIdea(null)
       await loadIdeas()
     } catch (err) {
-      showToast(errorText(err, t('ideas_err_adopt')), 'error')
+      showToast(err?.response?.data?.detail === 'organization_not_verified' ? t('org_verification_pending') : errorText(err, t('ideas_err_adopt')), 'error')
     } finally {
       setAdopting(false)
     }

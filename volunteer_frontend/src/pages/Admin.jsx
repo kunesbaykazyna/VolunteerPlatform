@@ -10,6 +10,8 @@ import Icon from '../components/Icon'
 const ROLES = ['volunteer', 'organizer', 'initiator', 'admin']
 const PROJECT_STATUSES = ['draft', 'open', 'full', 'completed', 'cancelled']
 const IDEA_STATUSES = ['open', 'adopted', 'rejected']
+const ORG_STATUSES = ['pending', 'approved', 'rejected']
+const TABS = ['users', 'projects', 'ideas', 'organizations']
 
 function errorText(t, err, fallback) {
   const detail = err?.response?.data?.detail
@@ -172,6 +174,60 @@ function IdeaForm({ initial, onClose, onSaved }) {
   )
 }
 
+function OrganizationForm({ initial, rejecting, onClose, onSaved }) {
+  const { t, api, showToast } = useApp()
+  const [form, setForm] = useState({
+    company_name: initial.company_name || '',
+    website: initial.website || '',
+    description: initial.description || '',
+    verification_status: rejecting ? 'rejected' : initial.verification_status,
+    verification_note: initial.verification_note || '',
+  })
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+
+  async function submit() {
+    try {
+      await api.put(`/api/admin/organizations/${initial.organization_id}`, form)
+      showToast(t('admin_saved'))
+      onSaved()
+    } catch (err) {
+      showToast(errorText(t, err, t('admin_err_generic')), 'error')
+    }
+  }
+
+  return (
+    <Modal
+      title={rejecting ? t('admin_org_reject_title') : t('admin_edit_org')}
+      onClose={onClose}
+      onSubmit={submit}
+      submitLabel={rejecting ? t('admin_org_reject') : t('save')}
+      danger={rejecting}
+    >
+      <div className="profile-form">
+        {rejecting ? (
+          <p><strong>{initial.company_name}</strong></p>
+        ) : (
+          <>
+            <Field label={t('admin_col_company')}><input value={form.company_name} onChange={set('company_name')} required /></Field>
+            <Field label={t('admin_col_website')}><input value={form.website} onChange={set('website')} placeholder="https://" /></Field>
+            <Field label={t('admin_col_description')}><textarea rows={3} value={form.description} onChange={set('description')} /></Field>
+            <Field label={t('admin_col_status')}>
+              <select value={form.verification_status} onChange={set('verification_status')}>
+                {ORG_STATUSES.map((st) => <option key={st} value={st}>{t(`admin_ost_${st}`)}</option>)}
+              </select>
+            </Field>
+          </>
+        )}
+        {(rejecting || form.verification_status === 'rejected') && (
+          <Field label={t('admin_org_note')}>
+            <textarea rows={3} value={form.verification_note} onChange={set('verification_note')} placeholder={t('admin_org_note_ph')} />
+          </Field>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
 export default function Admin() {
   const { t, api, user, fmtDate, showToast } = useApp()
   const [tab, setTab] = useState('users')
@@ -180,6 +236,7 @@ export default function Admin() {
   const [loading, setLoading] = useState(true)
   const [q, setQ] = useState('')
   const [roleFilter, setRoleFilter] = useState('')
+  const [orgFilter, setOrgFilter] = useState('')
   const [editing, setEditing] = useState(null) // { kind, item } ; item null = create
   const [deleting, setDeleting] = useState(null) // { kind, item }
 
@@ -192,6 +249,7 @@ export default function Admin() {
     try {
       const params = { q: q.trim() || undefined }
       if (tab === 'users' && roleFilter) params.role = roleFilter
+      if (tab === 'organizations' && orgFilter) params.status = orgFilter
       const { data } = await api.get(`/api/admin/${tab}`, { params })
       setRows(Array.isArray(data) ? data : [])
     } catch (err) {
@@ -200,7 +258,7 @@ export default function Admin() {
     } finally {
       setLoading(false)
     }
-  }, [api, tab, q, roleFilter, showToast, t])
+  }, [api, tab, q, roleFilter, orgFilter, showToast, t])
 
   useEffect(() => { loadStats() }, [loadStats])
   useEffect(() => {
@@ -212,7 +270,7 @@ export default function Admin() {
 
   async function confirmDelete() {
     const { kind, item } = deleting
-    const id = item.user_id ?? item.project_id ?? item.idea_id
+    const id = item.user_id ?? item.project_id ?? item.idea_id ?? item.organization_id
     try {
       await api.delete(`/api/admin/${kind}/${id}`)
       showToast(t('admin_deleted'))
@@ -223,7 +281,17 @@ export default function Admin() {
     }
   }
 
-  const switchTab = (next) => { setTab(next); setQ(''); setRoleFilter(''); setRows([]) }
+  const switchTab = (next) => { setTab(next); setQ(''); setRoleFilter(''); setOrgFilter(''); setRows([]) }
+
+  async function approveOrg(org) {
+    try {
+      await api.put(`/api/admin/organizations/${org.organization_id}`, { verification_status: 'approved', verification_note: '' })
+      showToast(t('admin_org_approved_toast'))
+      refresh()
+    } catch (err) {
+      showToast(errorText(t, err, t('admin_err_generic')), 'error')
+    }
+  }
 
   return (
     <div className="page">
@@ -240,15 +308,19 @@ export default function Admin() {
           <div className="stat"><strong>{stats.projects}</strong><span>{t('admin_projects')}</span></div>
           <div className="stat"><strong>{stats.ideas}</strong><span>{t('admin_ideas')}</span></div>
           <div className="stat"><strong>{stats.applications}</strong><span>{t('admin_applications')}</span></div>
-          <div className="stat"><strong>{stats.organizations}</strong><span>{t('admin_organizations')}</span></div>
+          <div className={stats.organizations_pending ? 'stat stat-accent' : 'stat'}>
+            <strong>{stats.organizations}</strong>
+            <span>{t('admin_organizations')}{stats.organizations_pending ? ` · ${t('admin_org_pending_count', stats.organizations_pending)}` : ''}</span>
+          </div>
           <div className="stat"><strong>{stats.certificates}</strong><span>{t('admin_certificates')}</span></div>
         </div>
       )}
 
       <div className="admin-tabs" role="tablist">
-        {['users', 'projects', 'ideas'].map((k) => (
+        {TABS.map((k) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'tab active' : 'tab'} onClick={() => switchTab(k)}>
             {t(`admin_${k}`)}
+            {k === 'organizations' && stats?.organizations_pending > 0 && <span className="admin-tab-badge">{stats.organizations_pending}</span>}
           </button>
         ))}
       </div>
@@ -269,6 +341,12 @@ export default function Admin() {
             </button>
           </>
         )}
+        {tab === 'organizations' && (
+          <select value={orgFilter} onChange={(e) => setOrgFilter(e.target.value)} aria-label={t('admin_col_status')}>
+            <option value="">{t('admin_all_statuses')}</option>
+            {ORG_STATUSES.map((st) => <option key={st} value={st}>{t(`admin_ost_${st}`)}</option>)}
+          </select>
+        )}
       </div>
 
       <div className="card admin-table-wrap">
@@ -284,6 +362,9 @@ export default function Admin() {
               )}
               {tab === 'projects' && (
                 <tr><th>{t('admin_col_title')}</th><th>{t('admin_col_organizer')}</th><th>{t('admin_col_city')}</th><th>{t('admin_col_category')}</th><th>{t('admin_col_status')}</th><th>{t('admin_col_applications')}</th><th /></tr>
+              )}
+              {tab === 'organizations' && (
+                <tr><th>{t('admin_col_company')}</th><th>{t('admin_col_owner')}</th><th>{t('admin_col_team')}</th><th>{t('admin_col_status')}</th><th>{t('admin_col_created')}</th><th /></tr>
               )}
               {tab === 'ideas' && (
                 <tr><th>{t('admin_col_title')}</th><th>{t('admin_col_author')}</th><th>{t('admin_col_city')}</th><th>{t('admin_col_category')}</th><th>{t('admin_col_status')}</th><th>{t('admin_col_votes')}</th><th /></tr>
@@ -339,6 +420,33 @@ export default function Admin() {
                   </td>
                 </tr>
               ))}
+              {tab === 'organizations' && rows.map((o) => (
+                <tr key={o.organization_id}>
+                  <td>
+                    <strong>{o.company_name}</strong>
+                    {o.website && <div className="muted small">{o.website}</div>}
+                  </td>
+                  <td>{o.owner_name || '—'}{o.owner_email && <div className="muted small">{o.owner_email}</div>}</td>
+                  <td className="admin-nowrap">{t('admin_org_team', o.members_count, o.projects_count)}</td>
+                  <td>
+                    <span className={o.verification_status === 'approved' ? 'status status-confirmed' : o.verification_status === 'rejected' ? 'status status-cancelled' : 'status status-full'}>
+                      {t(`admin_ost_${o.verification_status}`)}
+                    </span>
+                    {o.verification_status === 'rejected' && o.verification_note && <div className="muted small">{o.verification_note}</div>}
+                  </td>
+                  <td className="admin-nowrap">{fmtDate(o.created_at)}</td>
+                  <td className="admin-actions-cell"><div className="admin-actions">
+                    {o.verification_status !== 'approved' && (
+                      <button type="button" className="btn btn-primary btn-xs" onClick={() => approveOrg(o)}>{t('admin_org_approve')}</button>
+                    )}
+                    {o.verification_status === 'pending' && (
+                      <button type="button" className="btn btn-outline btn-xs" onClick={() => setEditing({ kind: 'organizations', item: o, rejecting: true })}>{t('admin_org_reject')}</button>
+                    )}
+                    <button type="button" className="btn btn-outline btn-xs" onClick={() => setEditing({ kind: 'organizations', item: o })}>{t('edit')}</button>
+                    <button type="button" className="btn btn-danger btn-xs" onClick={() => setDeleting({ kind: 'organizations', item: o })}>{t('delete')}</button>
+                  </div></td>
+                </tr>
+              ))}
             </tbody>
           </table>
         )}
@@ -347,11 +455,12 @@ export default function Admin() {
       {editing?.kind === 'users' && <UserForm initial={editing.item} onClose={() => setEditing(null)} onSaved={refresh} />}
       {editing?.kind === 'projects' && <ProjectForm initial={editing.item} onClose={() => setEditing(null)} onSaved={refresh} />}
       {editing?.kind === 'ideas' && <IdeaForm initial={editing.item} onClose={() => setEditing(null)} onSaved={refresh} />}
+      {editing?.kind === 'organizations' && <OrganizationForm initial={editing.item} rejecting={editing.rejecting} onClose={() => setEditing(null)} onSaved={refresh} />}
 
       {deleting && (
         <Modal title={t('admin_delete_title')} onClose={() => setDeleting(null)} onSubmit={confirmDelete} submitLabel={t('delete')} danger>
           <p>
-            <strong>{deleting.item.full_name || deleting.item.title}</strong>
+            <strong>{deleting.item.full_name || deleting.item.title || deleting.item.company_name}</strong>
           </p>
           <p className="muted">{t(`admin_delete_warn_${deleting.kind}`)}</p>
         </Modal>
