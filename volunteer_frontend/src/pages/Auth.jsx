@@ -57,6 +57,8 @@ export default function Auth() {
       navigate(`/verify-email?email=${encodeURIComponent(r.data.user.email)}`)
     } else if (r.data.user.role === 'initiator') {
       navigate('/my-ideas')
+    } else if (r.data.user.role === 'admin') {
+      navigate('/admin')
     } else {
       navigate(r.data.user.role === 'volunteer' ? '/projects' : '/dashboard')
     }
