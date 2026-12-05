@@ -549,6 +549,11 @@ def ensure_project_management_schema():
                     );
                     """
                 )
+                # Idea Board (initiator role, ideas, votes). The migration file is idempotent,
+                # so running it on every startup is safe and keeps every database in sync.
+                ideas_sql = os.path.join(os.path.dirname(os.path.abspath(__file__)), "migrations", "004_project_ideas.sql")
+                with open(ideas_sql, encoding="utf-8") as f:
+                    cursor.execute(f.read())
     finally:
         conn.close()
 
