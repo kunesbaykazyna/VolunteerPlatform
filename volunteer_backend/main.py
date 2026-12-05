@@ -1307,6 +1307,7 @@ def apply_for_project(project_id: int, request: ApplyRequest, user_id: int = Dep
             raise HTTPException(status_code=404, detail="User not found")
         require_verified_email(applicant)
         if applicant["role"] != "volunteer":
+            # Only volunteers take part in projects: organizers run them, initiators propose ideas
             raise HTTPException(status_code=403, detail="Only volunteers can apply")
         cursor.execute(
             "SELECT status, deleted_at, applications_open FROM projects WHERE project_id = %s FOR UPDATE;",
@@ -1423,13 +1424,10 @@ def create_idea(request: IdeaCreateRequest, user_id: int = Depends(get_current_u
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        cursor.execute("SELECT user_id, role, email_verified FROM users WHERE user_id = %s;", (user_id,))
+        cursor.execute("SELECT user_id, email_verified FROM users WHERE user_id = %s;", (user_id,))
         user = cursor.fetchone()
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
-        # Proposing ideas is the initiator's job; volunteers and organizers vote and adopt.
-        if user["role"] != "initiator":
-            raise HTTPException(status_code=403, detail="only_initiators_submit_ideas")
         require_verified_email(user)
 
         cursor.execute(

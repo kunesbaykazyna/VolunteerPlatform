@@ -5,6 +5,7 @@ export const CATEGORIES = ['Environment', 'Social', 'Education', 'Animals', 'Hea
 
 const dict = {
   en: {
+    view_details: 'View details',
     nav_my_ideas: 'My ideas',
     my_ideas_title: 'My ideas',
     my_ideas_sub: 'Ideas you proposed, their votes and which ones became real projects.',
@@ -12,7 +13,6 @@ const dict = {
     my_ideas_votes: 'votes received',
     my_ideas_adopted: 'turned into projects',
     my_ideas_empty: 'You have not proposed any ideas yet',
-    ideas_only_initiators: 'Ideas are proposed by initiators. You can vote for the ones you like, and organizers can turn them into projects.',
     initiator_cant: 'Initiators propose ideas and do not join projects. Have an idea for a new project?',
     ideas_go_board: 'Go to the Idea Board',
     nav_projects: 'Projects',
@@ -350,6 +350,7 @@ const dict = {
   },
 
   ru: {
+    view_details: 'Подробнее',
     nav_my_ideas: 'Мои идеи',
     my_ideas_title: 'Мои идеи',
     my_ideas_sub: 'Ваши идеи, голоса за них и какие из них стали настоящими проектами.',
@@ -357,7 +358,6 @@ const dict = {
     my_ideas_votes: 'голосов получено',
     my_ideas_adopted: 'стали проектами',
     my_ideas_empty: 'Вы ещё не предложили ни одной идеи',
-    ideas_only_initiators: 'Идеи предлагают инициаторы. Вы можете голосовать за понравившиеся, а организаторы превращают их в проекты.',
     initiator_cant: 'Инициаторы предлагают идеи и не участвуют в проектах. Есть идея для нового проекта?',
     ideas_go_board: 'Перейти к доске идей',
     nav_projects: 'Проекты',
@@ -695,6 +695,7 @@ const dict = {
   },
 
   kz: {
+    view_details: 'Толығырақ',
     nav_my_ideas: 'Менің идеяларым',
     my_ideas_title: 'Менің идеяларым',
     my_ideas_sub: 'Сіз ұсынған идеялар, оларға берілген дауыстар және қайсысы нақты жобаға айналғаны.',
@@ -702,7 +703,6 @@ const dict = {
     my_ideas_votes: 'алынған дауыс',
     my_ideas_adopted: 'жобаға айналды',
     my_ideas_empty: 'Сіз әлі бірде-бір идея ұсынбадыңыз',
-    ideas_only_initiators: 'Идеяларды инициаторлар ұсынады. Сіз ұнаған идеяларға дауыс бере аласыз, ал ұйымдастырушылар оларды жобаға айналдырады.',
     initiator_cant: 'Инициаторлар идея ұсынады және жобаларға қатыспайды. Жаңа жоба идеясы бар ма?',
     ideas_go_board: 'Идеялар тақтасына өту',
     nav_projects: 'Жобалар',

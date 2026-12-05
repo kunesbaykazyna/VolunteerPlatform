@@ -3,7 +3,9 @@ import Icon from './Icon'
 import { categoryLabel } from '../categoryLabel'
 
 export default function ProjectCard({ project }) {
-  const { t, fmtDate, fmtTime, navigate } = useApp()
+  const { t, fmtDate, fmtTime, navigate, user } = useApp()
+  // Only volunteers (and guests, who are asked to sign in) take part in projects
+  const canApply = !user || user.role === 'volunteer'
   const taken = Number(project.confirmed_count || 0)
   const left = Math.max(project.max_capacity - taken, 0)
   const pct = Math.min(100, Math.round((taken / project.max_capacity) * 100))
@@ -38,14 +40,14 @@ export default function ProjectCard({ project }) {
       </div>
       <div className="project-card-actions">
         <button
-          className="btn btn-primary btn-sm"
-          disabled={full || project.status === 'cancelled' || !project.applications_open}
+          className={canApply ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm'}
+          disabled={canApply && (full || project.status === 'cancelled' || !project.applications_open)}
           onClick={(e) => {
             e.stopPropagation()
             navigate(`/projects/${project.project_id}`)
           }}
         >
-          {t('apply')}
+          {canApply ? t('apply') : t('view_details')}
         </button>
       </div>
     </article>

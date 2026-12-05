@@ -167,8 +167,8 @@ export default function Ideas({ mine = false }) {
   }
 
   const canAdopt = user && (user.role === 'organizer' || user.role === 'admin')
-  // Only initiators propose ideas. Guests see the button and are sent to sign in.
-  const canSubmit = !user || user.role === 'initiator'
+  // Everyone can propose ideas (guests are sent to sign in first)
+  const canSubmit = true
   const totalVotes = ideas.reduce((sum, idea) => sum + (Number(idea.votes_count) || 0), 0)
   const adoptedCount = ideas.filter((idea) => idea.status === 'adopted').length
 
@@ -185,8 +185,6 @@ export default function Ideas({ mine = false }) {
           </button>
         )}
       </div>
-
-      {user && !canSubmit && <p className="notice">{t('ideas_only_initiators')}</p>}
 
       {mine && !loading && (
         <div className="stats" style={{ marginBottom: 24 }}>
