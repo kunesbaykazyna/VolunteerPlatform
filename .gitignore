@@ -2,6 +2,9 @@
 volunteer_backend/venv/
 volunteer_backend/__pycache__/
 *.pyc
+.env
+.env.*
+!.env.example
 
 # IDEs
 .idea/
@@ -9,3 +12,7 @@ volunteer_backend/__pycache__/
 
 # OS
 .DS_Store
+
+# Frontend / Node
+node_modules/
+dist/

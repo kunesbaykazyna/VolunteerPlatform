@@ -77,6 +77,8 @@ CREATE TABLE public.projects (
     created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     deleted_at timestamp without time zone,
     category character varying(50) DEFAULT 'General'::character varying,
+    applications_open boolean DEFAULT true NOT NULL,
+    cancellation_reason text,
     CONSTRAINT chk_project_dates CHECK ((end_datetime > start_datetime)),
     CONSTRAINT projects_max_capacity_check CHECK ((max_capacity > 0)),
     CONSTRAINT projects_status_check CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'open'::character varying, 'full'::character varying, 'completed'::character varying, 'cancelled'::character varying])::text[])))
@@ -323,8 +325,34 @@ ALTER TABLE ONLY public.registrations
 
 
 --
+-- Name: volunteer_profiles / organization_profiles (used by /api/register and /api/profile)
+--
+
+CREATE TABLE IF NOT EXISTS public.volunteer_profiles (
+    user_id integer PRIMARY KEY REFERENCES public.users(user_id) ON DELETE CASCADE,
+    skills text,
+    bio text,
+    phone character varying(30)
+);
+
+CREATE TABLE IF NOT EXISTS public.organization_profiles (
+    user_id integer PRIMARY KEY REFERENCES public.users(user_id) ON DELETE CASCADE,
+    company_name character varying(150),
+    website character varying(200),
+    description text,
+    contact_phone character varying(30)
+);
+
+INSERT INTO public.volunteer_profiles (user_id) SELECT user_id FROM public.users WHERE role = 'volunteer' ON CONFLICT DO NOTHING;
+INSERT INTO public.organization_profiles (user_id, company_name) SELECT user_id, full_name || ' Company' FROM public.users WHERE role = 'organizer' ON CONFLICT DO NOTHING;
+
+--
 -- PostgreSQL database dump complete
 --
 
 \unrestrict 2Cj2NvXu9BsAGiROUjfVjflk9qI78bPzaYSwCRlU3XI0yxUheyeMMOqpERXKUKm
 
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+
+ALTER TABLE public.registrations ADD COLUMN IF NOT EXISTS motivation TEXT;
+ALTER TABLE public.registrations ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
