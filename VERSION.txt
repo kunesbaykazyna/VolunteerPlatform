@@ -1,0 +1,11 @@
+VolunteerPlatform — final v3 (05.12.2026)
+
+Включает:
+- объединение всех веток (sub2, volunteer-certificates, idea-board, auth-security, new-design)
+- кириллица и казахские буквы в PDF-сертификатах (шрифты DejaVuSerif в volunteer_backend/fonts)
+- проверка надёжности пароля при регистрации
+- один значок роли в профиле организатора
+- инициатор не участвует в проектах ("View details" вместо "Apply to join"), страница "My ideas"
+
+Проверка, что это правильная версия:
+  ls volunteer_backend/fonts   ->  DejaVuSans.ttf  DejaVuSerif-Italic.ttf  DejaVuSerif.ttf
