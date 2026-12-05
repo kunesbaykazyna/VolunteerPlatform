@@ -161,9 +161,9 @@ class ProjectCancellationRequest(BaseModel):
 
 
 class ProjectApplicationsRequest(BaseModel):
-    hours: float
     is_open: bool
-    
+
+
 class CertificateIssueRequest(BaseModel):
     hours: float
 
