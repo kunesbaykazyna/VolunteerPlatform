@@ -2413,7 +2413,7 @@ def issue_certificate(registration_id: int, request: CertificateIssueRequest,
         raise
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
     finally:
         cursor.close()
         conn.close()
