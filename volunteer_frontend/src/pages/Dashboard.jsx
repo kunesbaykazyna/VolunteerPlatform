@@ -203,7 +203,9 @@ function NewProjectModal({ project, approvedCount = 0, onClose, onSaved }) {
       }
       onSaved()
     } catch (err) {
-      const message = errorText(err, t('project_action_error'))
+      const message = err?.response?.data?.detail === 'organization_not_verified'
+        ? t('org_verification_pending')
+        : errorText(err, t('project_action_error'))
       setError(message)
       showToast(message, 'error')
       if (err.response?.status === 409) onSaved()
@@ -315,6 +317,7 @@ export default function Dashboard() {
         updateUser({
           org_role: m.data.organization.org_role,
           org_status: m.data.organization.org_status,
+          org_verification: m.data.organization.org_verification,
           company_name: m.data.organization.company_name,
         })
       }
@@ -331,6 +334,9 @@ export default function Dashboard() {
   const orgStatus = orgInfo?.org_status || user.org_status
   const isSuper = orgRole === 'super_organizer'
   const isPendingMember = orgStatus === 'pending'
+  // a newly registered company waits for the admin's check before it can publish projects
+  const orgVerification = orgInfo?.org_verification || user.org_verification
+  const isUnverifiedOrg = Boolean(orgRole) && Boolean(orgVerification) && orgVerification !== 'approved'
 
   const setStatus = async (regId, status, rejectionReason, expectedStatus) => {
     try {
@@ -436,13 +442,19 @@ export default function Dashboard() {
           <h1 className="page-title">{t('dash_title')}</h1>
           <p className="page-sub">{orgInfo?.company_name ? `${orgInfo.company_name} · ${t('dash_sub')}` : t('dash_sub')}</p>
         </div>
-        <button className="btn btn-primary btn-lg" onClick={() => setModal(true)} disabled={user.email_verified === false || isPendingMember}>
+        <button className="btn btn-primary btn-lg" onClick={() => setModal(true)} disabled={user.email_verified === false || isPendingMember || isUnverifiedOrg}>
           <Icon name="plus" /> {t('new_project')}
         </button>
       </div>
 
       {isPendingMember && (
         <p className="notice error" role="status" style={{ marginBottom: 24 }}>{lt('pending_banner')}</p>
+      )}
+      {!isPendingMember && isUnverifiedOrg && (
+        <p className="notice error" role="status" style={{ marginBottom: 24 }}>
+          {orgVerification === 'rejected' ? t('org_verification_rejected') : t('org_verification_pending')}
+          {orgVerification === 'rejected' && orgInfo?.org_verification_note && <><br />{t('org_verification_reason')}: {orgInfo.org_verification_note}</>}
+        </p>
       )}
 
       <div className="stats">

@@ -43,7 +43,7 @@ A full-stack web application that connects volunteers with local social, environ
   * Too many wrong passwords block further attempts for a while (`429 too_many_attempts`); deactivated accounts (`is_active = false`) cannot sign in.
   * Automatic logout after **15 minutes** of inactivity.
   * Internal database errors are never shown to users (only logged), and CORS only allows our own frontend (`FRONTEND_URL` / `CORS_ORIGINS`).
-* **Admin Panel (`#/admin`, role `admin` only):** platform statistics; users — create, search, filter by role, edit name/role, block or unblock, delete; projects and ideas — search, edit, delete. Every `/api/admin/*` endpoint checks the role in the database and answers `403 admin_only` to everyone else.
+* **Admin Panel (`#/admin`, role `admin` only):** platform statistics; users — create, search, filter by role, edit name/role, block or unblock, delete; projects and ideas — search, edit, delete; **organization verification** — a newly registered company is `pending` and cannot publish projects until the admin approves it (or rejects it with a reason the organizer sees). Every `/api/admin/*` endpoint checks the role in the database and answers `403 admin_only` to everyone else.
 * **Global Search (`#/search` and the search box on the home page):** one query over **projects, ideas and organizations** (`GET /api/search?q=`), grouped results with counts, a type filter and highlighted matches. Parameterized `ILIKE` queries, so user input never becomes SQL.
 * **Appearance:** Responsive interface with a theme switcher (**Green** default, **Pink**, and **Dark**) saved in the browser.
 * **Languages:** English, Russian, and Kazakh interface (`EN` / `RU` / `KZ`).

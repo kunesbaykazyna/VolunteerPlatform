@@ -1,4 +1,4 @@
-VolunteerPlatform — final v4 (05.12.2026)
+VolunteerPlatform — final v4.2 (05.12.2026)
 
 Включает:
 - объединение всех веток (sub2, volunteer-certificates, idea-board, auth-security, new-design)
@@ -7,6 +7,7 @@ VolunteerPlatform — final v4 (05.12.2026)
 - один значок роли в профиле организатора
 - инициатор не участвует в проектах ("View details" вместо "Apply to join"), страница "My ideas"
 - НОВОЕ в v4: Admin Panel (#/admin) — CRUD пользователей, проектов и идей, только для роли admin
+- НОВОЕ в v4.2: проверка организаций админом — новая компания ждёт одобрения и до этого не может публиковать проекты
 - НОВОЕ в v4: глобальный поиск (#/search) по проектам, идеям и организациям
 - НОВОЕ в v4: ER-диаграмма и обновлённая use-case диаграмма (docs/)
 
