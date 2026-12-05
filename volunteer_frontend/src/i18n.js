@@ -331,11 +331,6 @@ const dict = {
     role_initiator: 'Initiator',
     role_initiator_desc: 'Propose new volunteer ideas',
     cat_All: 'All',
-    cat_Environment: 'Environment',
-    cat_Social: 'Social',
-    cat_Education: 'Education',
-    cat_Health: 'Health',
-    cat_General: 'General',
   },
 
   ru: {
@@ -665,11 +660,6 @@ const dict = {
     role_initiator: 'Инициатор',
     role_initiator_desc: 'Предлагайте новые волонтёрские идеи',
     cat_All: 'Все',
-    cat_Environment: 'Экология',
-    cat_Social: 'Социальное',
-    cat_Education: 'Образование',
-    cat_Health: 'Здоровье',
-    cat_General: 'Общее',
   },
 
   kz: {
@@ -999,11 +989,6 @@ const dict = {
     role_initiator: 'Инициатор',
     role_initiator_desc: 'Жаңа волонтёрлік идеялар ұсыну',
     cat_All: 'Барлығы',
-    cat_Environment: 'Экология',
-    cat_Social: 'Әлеуметтік',
-    cat_Education: 'Білім',
-    cat_Health: 'Денсаулық',
-    cat_General: 'Жалпы',
       },
     }
 
