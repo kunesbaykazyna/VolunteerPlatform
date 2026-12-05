@@ -56,7 +56,7 @@ export default function Auth() {
       startVerificationCooldown(r.data.user.email)
       navigate(`/verify-email?email=${encodeURIComponent(r.data.user.email)}`)
     } else if (r.data.user.role === 'initiator') {
-      navigate('/ideas')
+      navigate('/my-ideas')
     } else {
       navigate(r.data.user.role === 'volunteer' ? '/projects' : '/dashboard')
     }

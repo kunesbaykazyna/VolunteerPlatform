@@ -593,7 +593,8 @@ def register_user(request: RegisterRequest):
         )
         new_user = cursor.fetchone()
 
-        if request.role == 'volunteer':
+        if request.role in ('volunteer', 'initiator'):
+            # volunteers and initiators have a personal profile (phone, skills, bio), not a company one
             cursor.execute("INSERT INTO volunteer_profiles (user_id) VALUES (%s);", (new_user['user_id'],))
         elif request.role == 'organizer':
             if request.org_mode == "join":
@@ -1422,10 +1423,13 @@ def create_idea(request: IdeaCreateRequest, user_id: int = Depends(get_current_u
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        cursor.execute("SELECT user_id, email_verified FROM users WHERE user_id = %s;", (user_id,))
+        cursor.execute("SELECT user_id, role, email_verified FROM users WHERE user_id = %s;", (user_id,))
         user = cursor.fetchone()
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
+        # Proposing ideas is the initiator's job; volunteers and organizers vote and adopt.
+        if user["role"] != "initiator":
+            raise HTTPException(status_code=403, detail="only_initiators_submit_ideas")
         require_verified_email(user)
 
         cursor.execute(
@@ -1703,7 +1707,7 @@ def get_user_profile(user_id: int, current_user_id: int = Depends(get_current_us
 
         profile_data = dict(user)
 
-        if user['role'] == 'volunteer':
+        if user['role'] in ('volunteer', 'initiator'):
             cursor.execute("SELECT skills, bio, phone FROM volunteer_profiles WHERE user_id = %s;", (user_id,))
             vol_profile = cursor.fetchone()
             if vol_profile:
@@ -1753,7 +1757,8 @@ def update_user_profile(user_id: int, request: ProfileUpdateRequest,
                     raise HTTPException(status_code=400, detail="Avatar must be a valid JPEG, PNG or WebP image under 300 KB")
             cursor.execute("UPDATE users SET avatar_url = %s WHERE user_id = %s;", (avatar, user_id))
 
-        if user['role'] == 'volunteer':
+        if user['role'] in ('volunteer', 'initiator'):
+            cursor.execute("INSERT INTO volunteer_profiles (user_id) VALUES (%s) ON CONFLICT DO NOTHING;", (user_id,))
             allowed_fields = ('skills', 'bio', 'phone')
             updates = [(field, supplied[field]) for field in allowed_fields
                        if field in supplied and supplied[field] is not None]

@@ -3,6 +3,9 @@ import { useApp } from '../context'
 import { errorText } from '../api'
 import Avatar from '../components/Avatar'
 
+// volunteers and initiators have a personal profile; organizers have a company profile
+const isPersonalRole = (role) => role === 'volunteer' || role === 'initiator'
+
 const VOLUNTEER_FIELDS = [
   { name: 'phone', label: 'profile_phone', placeholder: 'profile_phone_ph' },
   { name: 'skills', label: 'profile_skills', placeholder: 'profile_skills_ph' },
@@ -120,7 +123,7 @@ export default function Profile() {
     api.get(`/api/profile/${user.user_id}`)
       .then(({ data }) => {
         if (!active) return
-        const fields = data.role === 'volunteer' ? VOLUNTEER_FIELDS : ORGANIZER_FIELDS
+        const fields = isPersonalRole(data.role) ? VOLUNTEER_FIELDS : ORGANIZER_FIELDS
         const nextForm = makeForm(data, fields)
         setProfile(data)
         setForm(nextForm)
@@ -133,8 +136,8 @@ export default function Profile() {
     return () => { active = false }
   }, [api, user.user_id])
 
-  const fields = profile?.role === 'volunteer' ? VOLUNTEER_FIELDS : ORGANIZER_FIELDS
-  const canEditOrgFields = profile?.role === 'volunteer' || !profile?.org_role || (profile.org_role === 'super_organizer' && profile.org_status === 'active')
+  const fields = isPersonalRole(profile?.role) ? VOLUNTEER_FIELDS : ORGANIZER_FIELDS
+  const canEditOrgFields = isPersonalRole(profile?.role) || !profile?.org_role || (profile.org_role === 'super_organizer' && profile.org_status === 'active')
 
   const setValue = (name) => (event) => {
     setForm((current) => ({ ...current, [name]: event.target.value }))
@@ -175,12 +178,12 @@ export default function Profile() {
   const save = async (event) => {
     event.preventDefault()
     if (canEditOrgFields) {
-      const phoneFields = profile.role === 'volunteer' ? ['phone'] : ['contact_phone']
+      const phoneFields = isPersonalRole(profile.role) ? ['phone'] : ['contact_phone']
       if (phoneFields.some((name) => !/^[0-9+()\s-]*$/.test(form[name] || ''))) {
         setError(t('profile_err_phone'))
         return
       }
-      if (profile.role !== 'volunteer' && !validWebsite(form.website)) {
+      if (!isPersonalRole(profile.role) && !validWebsite(form.website)) {
         setError(t('profile_err_website'))
         return
       }

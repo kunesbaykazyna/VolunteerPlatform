@@ -27,6 +27,7 @@ export default function App() {
   let page
   if (route === '/') page = <Home />
   else if (route === '/ideas') page = <Ideas />
+  else if (route === '/my-ideas') page = guard(user, (role) => role === 'initiator', <Ideas mine />)
   else if (route === '/projects') page = <Projects />
   else if (route.startsWith('/projects/')) page = <ProjectDetail key={route} id={route.split('/')[2]} />
   else if (route.startsWith('/organizers/')) page = <OrganizerPublic key={route} id={route.split('/')[2]} />
@@ -34,7 +35,7 @@ export default function App() {
   else if (route === '/verify-email') page = <EmailVerificationPage key={path} query={query} />
   else if (route === '/forgot-password') page = <ForgotPasswordPage />
   else if (route === '/reset-password') page = <ResetPasswordPage key={path} query={query} />
-  else if (route === '/dashboard') page = guard(user, (role) => role !== 'volunteer', <Dashboard />)
+  else if (route === '/dashboard') page = guard(user, (role) => role === 'organizer' || role === 'admin', <Dashboard />)
   else if (route === '/applications') page = guard(user, (role) => role === 'volunteer', <MyApplications />)
   else if (route === '/profile') page = guard(user, () => true, <Profile />)
   else page = <Projects />

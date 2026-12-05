@@ -17,6 +17,7 @@ export default function Header() {
   if (user?.role === 'organizer' || user?.role === 'admin')
     links.push({ to: '/dashboard', label: t('nav_dashboard') })
   if (user?.role === 'volunteer') links.push({ to: '/applications', label: t('nav_applications') })
+  if (user?.role === 'initiator') links.push({ to: '/my-ideas', label: t('nav_my_ideas') })
   if (user) links.push({ to: '/profile', label: t('nav_profile') })
 
   const isActive = (to) => (to === '/projects' ? path.startsWith('/projects') : path.startsWith(to))

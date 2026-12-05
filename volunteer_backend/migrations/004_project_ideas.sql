@@ -63,3 +63,8 @@ DROP TRIGGER IF EXISTS trg_sync_idea_votes_count ON public.idea_votes;
 CREATE TRIGGER trg_sync_idea_votes_count
 AFTER INSERT OR DELETE ON public.idea_votes
 FOR EACH ROW EXECUTE FUNCTION public.sync_idea_votes_count();
+
+-- Initiators have a personal profile like volunteers
+INSERT INTO volunteer_profiles (user_id)
+SELECT user_id FROM users WHERE role = 'initiator'
+ON CONFLICT DO NOTHING;

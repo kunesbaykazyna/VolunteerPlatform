@@ -5,6 +5,16 @@ export const CATEGORIES = ['Environment', 'Social', 'Education', 'Animals', 'Hea
 
 const dict = {
   en: {
+    nav_my_ideas: 'My ideas',
+    my_ideas_title: 'My ideas',
+    my_ideas_sub: 'Ideas you proposed, their votes and which ones became real projects.',
+    my_ideas_total: 'ideas proposed',
+    my_ideas_votes: 'votes received',
+    my_ideas_adopted: 'turned into projects',
+    my_ideas_empty: 'You have not proposed any ideas yet',
+    ideas_only_initiators: 'Ideas are proposed by initiators. You can vote for the ones you like, and organizers can turn them into projects.',
+    initiator_cant: 'Initiators propose ideas and do not join projects. Have an idea for a new project?',
+    ideas_go_board: 'Go to the Idea Board',
     nav_projects: 'Projects',
     nav_dashboard: 'Organizer dashboard',
     nav_applications: 'My applications',
@@ -118,7 +128,7 @@ const dict = {
     not_found: 'Project not found.',
 
     auth_headline: 'Every small deed grows into something big.',
-    auth_sub: 'Join as a volunteer to find a project, or as an organizer to build a team.',
+    auth_sub: 'Join as a volunteer to help, as an initiator to propose ideas, or as an organizer to run projects.',
     tab_login: 'Sign in',
     tab_register: 'Register',
     i_am: 'I am joining as:',
@@ -340,6 +350,16 @@ const dict = {
   },
 
   ru: {
+    nav_my_ideas: 'Мои идеи',
+    my_ideas_title: 'Мои идеи',
+    my_ideas_sub: 'Ваши идеи, голоса за них и какие из них стали настоящими проектами.',
+    my_ideas_total: 'идей предложено',
+    my_ideas_votes: 'голосов получено',
+    my_ideas_adopted: 'стали проектами',
+    my_ideas_empty: 'Вы ещё не предложили ни одной идеи',
+    ideas_only_initiators: 'Идеи предлагают инициаторы. Вы можете голосовать за понравившиеся, а организаторы превращают их в проекты.',
+    initiator_cant: 'Инициаторы предлагают идеи и не участвуют в проектах. Есть идея для нового проекта?',
+    ideas_go_board: 'Перейти к доске идей',
     nav_projects: 'Проекты',
     nav_dashboard: 'Кабинет организатора',
     nav_applications: 'Мои заявки',
@@ -453,7 +473,7 @@ const dict = {
     not_found: 'Проект не найден.',
 
     auth_headline: 'Каждое маленькое дело вырастает в большое.',
-    auth_sub: 'Присоединяйтесь как волонтёр, чтобы найти проект, или как организатор, чтобы собрать команду.',
+    auth_sub: 'Станьте волонтёром, чтобы помогать, инициатором, чтобы предлагать идеи, или организатором, чтобы вести проекты.',
     tab_login: 'Вход',
     tab_register: 'Регистрация',
     i_am: 'Я присоединяюсь как:',
@@ -675,6 +695,16 @@ const dict = {
   },
 
   kz: {
+    nav_my_ideas: 'Менің идеяларым',
+    my_ideas_title: 'Менің идеяларым',
+    my_ideas_sub: 'Сіз ұсынған идеялар, оларға берілген дауыстар және қайсысы нақты жобаға айналғаны.',
+    my_ideas_total: 'ұсынылған идея',
+    my_ideas_votes: 'алынған дауыс',
+    my_ideas_adopted: 'жобаға айналды',
+    my_ideas_empty: 'Сіз әлі бірде-бір идея ұсынбадыңыз',
+    ideas_only_initiators: 'Идеяларды инициаторлар ұсынады. Сіз ұнаған идеяларға дауыс бере аласыз, ал ұйымдастырушылар оларды жобаға айналдырады.',
+    initiator_cant: 'Инициаторлар идея ұсынады және жобаларға қатыспайды. Жаңа жоба идеясы бар ма?',
+    ideas_go_board: 'Идеялар тақтасына өту',
     nav_projects: 'Жобалар',
     nav_dashboard: 'Ұйымдастырушы кабинеті',
     nav_applications: 'Менің өтінімдерім',
@@ -788,7 +818,7 @@ const dict = {
     not_found: 'Жоба табылмады.',
 
     auth_headline: 'Әрбір кішкентай іс үлкен нәрсеге ұласады.',
-    auth_sub: 'Жоба табу үшін волонтер ретінде немесе команда жинау үшін ұйымдастырушы ретінде қосылыңыз.',
+    auth_sub: 'Көмектесу үшін волонтёр, идея ұсыну үшін инициатор немесе жоба жүргізу үшін ұйымдастырушы болыңыз.',
     tab_login: 'Кіру',
     tab_register: 'Тіркелу',
     i_am: 'Мен қосылғым келеді:',

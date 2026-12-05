@@ -85,6 +85,13 @@ export default function ProjectDetail({ id }) {
         <a href="#/auth" className="btn btn-primary btn-block">{t('join_signin')}</a>
       </>
     )
+  } else if (user.role === 'initiator') {
+    action = (
+      <>
+        <p className="muted">{t('initiator_cant')}</p>
+        <a href="#/ideas" className="btn btn-outline btn-block">{t('ideas_go_board')}</a>
+      </>
+    )
   } else if (user.role !== 'volunteer') {
     action = <p className="muted">{t('organizer_cant')}</p>
   } else if (myApp) {

@@ -21,7 +21,8 @@ const EMPTY_ADOPT_FORM = {
   max_capacity: 10,
 }
 
-export default function Ideas() {
+// mine = the initiator's own "My ideas" page (same board, only their ideas plus a summary)
+export default function Ideas({ mine = false }) {
   const { user, navigate, showToast, t } = useApp()
 
   const [ideas, setIdeas] = useState([])
@@ -46,7 +47,8 @@ export default function Ideas() {
       if (category && category !== 'All') params.category = category
       if (status) params.status = status
       const { data } = await api.get('/api/ideas', { params })
-      setIdeas(Array.isArray(data) ? data : [])
+      const list = Array.isArray(data) ? data : []
+      setIdeas(mine && user ? list.filter((idea) => idea.author_id === user.user_id) : list)
     } catch (err) {
       showToast(errorText(err, t('ideas_err_load')), 'error')
     } finally {
@@ -56,7 +58,7 @@ export default function Ideas() {
 
   useEffect(() => {
     loadIdeas()
-  }, [category, status, sort])
+  }, [category, status, sort, mine])
 
   function openCreateModal() {
     if (!user) {
@@ -165,18 +167,34 @@ export default function Ideas() {
   }
 
   const canAdopt = user && (user.role === 'organizer' || user.role === 'admin')
+  // Only initiators propose ideas. Guests see the button and are sent to sign in.
+  const canSubmit = !user || user.role === 'initiator'
+  const totalVotes = ideas.reduce((sum, idea) => sum + (Number(idea.votes_count) || 0), 0)
+  const adoptedCount = ideas.filter((idea) => idea.status === 'adopted').length
 
   return (
     <section className="page">
       <div className="page-head">
         <div>
-          <h1 className="page-title">{t('ideas_title')}</h1>
-          <p className="page-sub">{t('ideas_sub')}</p>
+          <h1 className="page-title">{mine ? t('my_ideas_title') : t('ideas_title')}</h1>
+          <p className="page-sub">{mine ? t('my_ideas_sub') : t('ideas_sub')}</p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={openCreateModal}>
-          {t('ideas_submit_btn')}
-        </button>
+        {canSubmit && (
+          <button type="button" className="btn btn-primary" onClick={openCreateModal}>
+            {t('ideas_submit_btn')}
+          </button>
+        )}
       </div>
+
+      {user && !canSubmit && <p className="notice">{t('ideas_only_initiators')}</p>}
+
+      {mine && !loading && (
+        <div className="stats" style={{ marginBottom: 24 }}>
+          <div className="stat"><strong>{ideas.length}</strong><span>{t('my_ideas_total')}</span></div>
+          <div className="stat"><strong>{totalVotes}</strong><span>{t('my_ideas_votes')}</span></div>
+          <div className="stat"><strong>{adoptedCount}</strong><span>{t('my_ideas_adopted')}</span></div>
+        </div>
+      )}
 
       <div className="chips">
         {CATEGORIES.map((cat) => (
@@ -215,11 +233,13 @@ export default function Ideas() {
       ) : ideas.length === 0 ? (
         <div className="empty">
           <div className="empty-box card">
-            <h3>{t('ideas_empty_title')}</h3>
-            <p className="muted small">{t('ideas_empty_sub')}</p>
-            <button type="button" className="btn btn-primary btn-sm" onClick={openCreateModal}>
-              {t('ideas_submit_short')}
-            </button>
+            <h3>{mine ? t('my_ideas_empty') : t('ideas_empty_title')}</h3>
+            {canSubmit && <p className="muted small">{t('ideas_empty_sub')}</p>}
+            {canSubmit && (
+              <button type="button" className="btn btn-primary btn-sm" onClick={openCreateModal}>
+                {t('ideas_submit_short')}
+              </button>
+            )}
           </div>
         </div>
       ) : (
