@@ -554,6 +554,25 @@ def ensure_project_management_schema():
                 ideas_sql = os.path.join(os.path.dirname(os.path.abspath(__file__)), "migrations", "004_project_ideas.sql")
                 with open(ideas_sql, encoding="utf-8") as f:
                     cursor.execute(f.read())
+
+                # First admin account: set ADMIN_EMAIL and ADMIN_PASSWORD in .env.
+                # If that email already exists it is promoted to admin; otherwise the account is created.
+                admin_email = (os.getenv("ADMIN_EMAIL") or "").strip()
+                admin_password = os.getenv("ADMIN_PASSWORD") or ""
+                if admin_email and admin_password:
+                    cursor.execute("SELECT user_id FROM users WHERE lower(email) = lower(%s);", (admin_email,))
+                    existing = cursor.fetchone()
+                    if existing:
+                        cursor.execute(
+                            "UPDATE users SET role = 'admin', is_active = true, email_verified = true WHERE user_id = %s;",
+                            (existing["user_id"],),
+                        )
+                    else:
+                        cursor.execute(
+                            "INSERT INTO users (full_name, email, password_hash, role, email_verified) "
+                            "VALUES (%s, %s, %s, 'admin', true);",
+                            (os.getenv("ADMIN_NAME") or "Administrator", admin_email, hash_password(admin_password)),
+                        )
     finally:
         conn.close()
 
@@ -2816,6 +2835,487 @@ def download_recommendation_letter(user_id: int, current_user_id: int = Depends(
             media_type="application/pdf",
             headers={"Content-Disposition": 'attachment; filename="recommendation-letter.pdf"'},
         )
+    finally:
+        cursor.close()
+        conn.close()
+
+# ==========================================
+# ADMIN PANEL (role = 'admin' only)
+# ==========================================
+# Every /api/admin/* endpoint first checks the role in the DATABASE (not only in the token),
+# so a volunteer who edits the frontend or calls the API directly still gets 403.
+
+ADMIN_ROLES = ("volunteer", "organizer", "initiator", "admin")
+PROJECT_STATUSES = ("draft", "open", "full", "completed", "cancelled")
+IDEA_STATUSES = ("open", "adopted", "rejected")
+
+
+class AdminUserCreate(BaseModel):
+    full_name: str
+    email: str
+    password: str
+    role: str = "volunteer"
+
+
+class AdminUserUpdate(BaseModel):
+    full_name: Optional[str] = None
+    role: Optional[str] = None
+    is_active: Optional[bool] = None
+    email_verified: Optional[bool] = None
+
+
+class AdminProjectUpdate(BaseModel):
+    title: Optional[str] = None
+    city: Optional[str] = None
+    category: Optional[str] = None
+    status: Optional[str] = None
+    max_capacity: Optional[int] = None
+
+
+class AdminIdeaUpdate(BaseModel):
+    title: Optional[str] = None
+    status: Optional[str] = None
+    rejection_reason: Optional[str] = None
+
+
+def require_admin(cursor, user_id: int):
+    cursor.execute("SELECT role, is_active FROM users WHERE user_id = %s;", (user_id,))
+    row = cursor.fetchone()
+    if not row or row["role"] != "admin" or not row["is_active"]:
+        raise HTTPException(status_code=403, detail="admin_only")
+
+
+@app.get("/api/admin/stats")
+def admin_stats(user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        require_admin(cursor, user_id)
+        cursor.execute("SELECT role, COUNT(*) AS n FROM users GROUP BY role;")
+        by_role = {r["role"]: r["n"] for r in cursor.fetchall()}
+        counts = {}
+        for key, sql in (
+            ("projects", "SELECT COUNT(*) AS n FROM projects;"),
+            ("applications", "SELECT COUNT(*) AS n FROM registrations;"),
+            ("ideas", "SELECT COUNT(*) AS n FROM project_ideas;"),
+            ("organizations", "SELECT COUNT(*) AS n FROM organizations;"),
+            ("certificates", "SELECT COUNT(*) AS n FROM certificates;"),
+        ):
+            cursor.execute(sql)
+            counts[key] = cursor.fetchone()["n"]
+        return {"users_total": sum(by_role.values()), "users_by_role": by_role, **counts}
+    finally:
+        cursor.close()
+        conn.close()
+
+
+# ---------- Users: Create / Read / Update / Delete ----------
+
+@app.get("/api/admin/users")
+def admin_list_users(q: Optional[str] = None, role: Optional[str] = None, user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        require_admin(cursor, user_id)
+        where, params = [], []
+        if q:
+            where.append("(u.full_name ILIKE %s OR u.email ILIKE %s)")
+            params += [f"%{q.strip()}%", f"%{q.strip()}%"]
+        if role:
+            where.append("u.role = %s")
+            params.append(role)
+        cursor.execute(
+            "SELECT u.user_id, u.full_name, u.email, u.role, u.is_active, u.email_verified, u.created_at, "
+            "o.company_name "
+            "FROM users u "
+            "LEFT JOIN organization_members m ON m.user_id = u.user_id "
+            "LEFT JOIN organizations o ON o.organization_id = m.organization_id "
+            + ("WHERE " + " AND ".join(where) + " " if where else "")
+            + "ORDER BY u.created_at DESC, u.user_id DESC LIMIT 500;",
+            params,
+        )
+        return cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.post("/api/admin/users")
+def admin_create_user(request: AdminUserCreate, user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        require_admin(cursor, user_id)
+        role = (request.role or "volunteer").strip().lower()
+        if role not in ADMIN_ROLES:
+            raise HTTPException(status_code=400, detail="Invalid role")
+        if not request.full_name.strip() or "@" not in request.email:
+            raise HTTPException(status_code=400, detail="Name and a valid email are required")
+        validate_new_password(request.password)
+        cursor.execute("SELECT 1 FROM users WHERE lower(email) = lower(%s);", (request.email.strip(),))
+        if cursor.fetchone():
+            raise HTTPException(status_code=400, detail="already_exists")
+        # Accounts created by the admin are trusted, so their email counts as verified
+        cursor.execute(
+            "INSERT INTO users (full_name, email, password_hash, role, email_verified) "
+            "VALUES (%s, %s, %s, %s, true) RETURNING user_id, full_name, email, role, is_active, email_verified, created_at;",
+            (request.full_name.strip(), request.email.strip(), hash_password(request.password), role),
+        )
+        new_user = cursor.fetchone()
+        if role in ("volunteer", "initiator"):
+            cursor.execute("INSERT INTO volunteer_profiles (user_id) VALUES (%s) ON CONFLICT DO NOTHING;", (new_user["user_id"],))
+        conn.commit()
+        return new_user
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.put("/api/admin/users/{target_id}")
+def admin_update_user(target_id: int, request: AdminUserUpdate, user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        require_admin(cursor, user_id)
+        if target_id == user_id and (request.role not in (None, "admin") or request.is_active is False):
+            raise HTTPException(status_code=400, detail="You cannot remove your own admin access")
+        fields, params = [], []
+        if request.full_name is not None:
+            if not request.full_name.strip():
+                raise HTTPException(status_code=400, detail="Name cannot be empty")
+            fields.append("full_name = %s"); params.append(request.full_name.strip())
+        if request.role is not None:
+            if request.role not in ADMIN_ROLES:
+                raise HTTPException(status_code=400, detail="Invalid role")
+            fields.append("role = %s"); params.append(request.role)
+        if request.is_active is not None:
+            fields.append("is_active = %s"); params.append(request.is_active)
+        if request.email_verified is not None:
+            fields.append("email_verified = %s"); params.append(request.email_verified)
+        if not fields:
+            raise HTTPException(status_code=400, detail="Nothing to update")
+        params.append(target_id)
+        cursor.execute(
+            f"UPDATE users SET {', '.join(fields)} WHERE user_id = %s "
+            "RETURNING user_id, full_name, email, role, is_active, email_verified, created_at;",
+            params,
+        )
+        row = cursor.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="User not found")
+        if row["role"] in ("volunteer", "initiator"):
+            cursor.execute("INSERT INTO volunteer_profiles (user_id) VALUES (%s) ON CONFLICT DO NOTHING;", (target_id,))
+        conn.commit()
+        return row
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.delete("/api/admin/users/{target_id}")
+def admin_delete_user(target_id: int, user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        require_admin(cursor, user_id)
+        if target_id == user_id:
+            raise HTTPException(status_code=400, detail="You cannot delete your own account here")
+        cursor.execute("SELECT COUNT(*) AS n FROM projects WHERE organizer_id = %s;", (target_id,))
+        if cursor.fetchone()["n"]:
+            # projects.organizer_id is ON DELETE RESTRICT: projects must not lose their organizer
+            raise HTTPException(status_code=409, detail="user_has_projects")
+        cursor.execute("DELETE FROM users WHERE user_id = %s RETURNING user_id;", (target_id,))
+        if not cursor.fetchone():
+            raise HTTPException(status_code=404, detail="User not found")
+        conn.commit()
+        return {"deleted": target_id}
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
+    finally:
+        cursor.close()
+        conn.close()
+
+
+# ---------- Projects: Read / Update / Delete ----------
+
+@app.get("/api/admin/projects")
+def admin_list_projects(q: Optional[str] = None, user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        require_admin(cursor, user_id)
+        params = []
+        where = ""
+        if q:
+            where = "WHERE p.title ILIKE %s OR p.city ILIKE %s OR o.company_name ILIKE %s "
+            params = [f"%{q.strip()}%"] * 3
+        cursor.execute(
+            "SELECT p.project_id, p.title, p.city, p.category, p.status, p.max_capacity, p.start_datetime, "
+            "u.full_name AS organizer_name, o.company_name, "
+            "(SELECT COUNT(*) FROM registrations r WHERE r.project_id = p.project_id) AS applications "
+            "FROM projects p JOIN users u ON u.user_id = p.organizer_id "
+            "LEFT JOIN organizations o ON o.organization_id = p.organization_id "
+            + where + "ORDER BY p.start_datetime DESC LIMIT 500;",
+            params,
+        )
+        return cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.put("/api/admin/projects/{project_id}")
+def admin_update_project(project_id: int, request: AdminProjectUpdate, user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        require_admin(cursor, user_id)
+        fields, params = [], []
+        for name in ("title", "city", "category"):
+            value = getattr(request, name)
+            if value is not None:
+                if not value.strip():
+                    raise HTTPException(status_code=400, detail=f"{name} cannot be empty")
+                fields.append(f"{name} = %s"); params.append(value.strip())
+        if request.status is not None:
+            if request.status not in PROJECT_STATUSES:
+                raise HTTPException(status_code=400, detail="Invalid status")
+            fields.append("status = %s"); params.append(request.status)
+        if request.max_capacity is not None:
+            if request.max_capacity < 1:
+                raise HTTPException(status_code=400, detail="Capacity must be at least 1")
+            fields.append("max_capacity = %s"); params.append(request.max_capacity)
+        if not fields:
+            raise HTTPException(status_code=400, detail="Nothing to update")
+        params.append(project_id)
+        cursor.execute(
+            f"UPDATE projects SET {', '.join(fields)} WHERE project_id = %s "
+            "RETURNING project_id, title, city, category, status, max_capacity;",
+            params,
+        )
+        row = cursor.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Project not found")
+        conn.commit()
+        return row
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.delete("/api/admin/projects/{project_id}")
+def admin_delete_project(project_id: int, user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        require_admin(cursor, user_id)
+        # registrations.project_id is ON DELETE RESTRICT, so applications go first (certificates cascade with them)
+        cursor.execute("DELETE FROM registrations WHERE project_id = %s;", (project_id,))
+        cursor.execute("DELETE FROM projects WHERE project_id = %s RETURNING project_id;", (project_id,))
+        if not cursor.fetchone():
+            raise HTTPException(status_code=404, detail="Project not found")
+        conn.commit()
+        return {"deleted": project_id}
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
+    finally:
+        cursor.close()
+        conn.close()
+
+
+# ---------- Ideas: Read / Update / Delete ----------
+
+@app.get("/api/admin/ideas")
+def admin_list_ideas(q: Optional[str] = None, user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        require_admin(cursor, user_id)
+        params = []
+        where = ""
+        if q:
+            where = "WHERE i.title ILIKE %s OR i.city ILIKE %s OR u.full_name ILIKE %s "
+            params = [f"%{q.strip()}%"] * 3
+        cursor.execute(
+            "SELECT i.idea_id, i.title, i.category, i.city, i.status, i.votes_count, i.created_at, "
+            "i.created_project_id, u.full_name AS author_name "
+            "FROM project_ideas i JOIN users u ON u.user_id = i.author_id "
+            + where + "ORDER BY i.created_at DESC LIMIT 500;",
+            params,
+        )
+        return cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.put("/api/admin/ideas/{idea_id}")
+def admin_update_idea(idea_id: int, request: AdminIdeaUpdate, user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        require_admin(cursor, user_id)
+        fields, params = [], []
+        if request.title is not None:
+            if not request.title.strip():
+                raise HTTPException(status_code=400, detail="Title cannot be empty")
+            fields.append("title = %s"); params.append(request.title.strip())
+        if request.status is not None:
+            if request.status not in IDEA_STATUSES:
+                raise HTTPException(status_code=400, detail="Invalid status")
+            fields.append("status = %s"); params.append(request.status)
+        if request.rejection_reason is not None:
+            fields.append("rejection_reason = %s"); params.append(request.rejection_reason.strip() or None)
+        if not fields:
+            raise HTTPException(status_code=400, detail="Nothing to update")
+        params.append(idea_id)
+        cursor.execute(
+            f"UPDATE project_ideas SET {', '.join(fields)} WHERE idea_id = %s "
+            "RETURNING idea_id, title, status, rejection_reason;",
+            params,
+        )
+        row = cursor.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Idea not found")
+        conn.commit()
+        return row
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.delete("/api/admin/ideas/{idea_id}")
+def admin_delete_idea(idea_id: int, user_id: int = Depends(get_current_user_id)):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        require_admin(cursor, user_id)
+        cursor.execute("DELETE FROM project_ideas WHERE idea_id = %s RETURNING idea_id;", (idea_id,))
+        if not cursor.fetchone():
+            raise HTTPException(status_code=404, detail="Idea not found")
+        conn.commit()
+        return {"deleted": idea_id}
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail=safe_error_detail(e))
+    finally:
+        cursor.close()
+        conn.close()
+
+
+# ==========================================
+# GLOBAL SEARCH: projects + ideas + organizations
+# ==========================================
+SEARCH_TYPES = ("projects", "ideas", "organizations")
+
+
+@app.get("/api/search")
+def global_search(q: str = "", types: Optional[str] = None, limit: int = 8):
+    """One search box for three kinds of data.
+
+    Each table is searched with ILIKE (case-insensitive "contains") on several text columns.
+    Results are ordered so that matches in the title/name come first. The value of q is always
+    passed as a query parameter (%s), never pasted into the SQL text, so SQL injection is impossible.
+    """
+    text = (q or "").strip()
+    if len(text) < 2:
+        return {"query": text, "projects": [], "ideas": [], "organizations": [], "total": 0}
+    wanted = [x for x in (types or ",".join(SEARCH_TYPES)).split(",") if x in SEARCH_TYPES]
+    limit = max(1, min(limit, 30))
+    like = f"%{text}%"
+    result = {"query": text, "projects": [], "ideas": [], "organizations": []}
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        if "projects" in wanted:
+            cursor.execute(
+                """
+                SELECT p.project_id, p.title, p.description, p.city, p.category, p.status, p.start_datetime,
+                       COALESCE(o.company_name, u.full_name) AS organizer_name
+                FROM projects p
+                JOIN users u ON u.user_id = p.organizer_id
+                LEFT JOIN organizations o ON o.organization_id = p.organization_id
+                WHERE p.deleted_at IS NULL
+                  AND (p.title ILIKE %s OR p.description ILIKE %s OR p.city ILIKE %s
+                       OR p.category ILIKE %s OR o.company_name ILIKE %s)
+                ORDER BY (p.title ILIKE %s) DESC, (p.status = 'open') DESC, p.start_datetime DESC
+                LIMIT %s;
+                """,
+                (like, like, like, like, like, like, limit),
+            )
+            result["projects"] = cursor.fetchall()
+
+        if "ideas" in wanted:
+            cursor.execute(
+                """
+                SELECT i.idea_id, i.title, i.description, i.city, i.category, i.status, i.votes_count,
+                       u.full_name AS author_name
+                FROM project_ideas i
+                JOIN users u ON u.user_id = i.author_id
+                WHERE i.title ILIKE %s OR i.description ILIKE %s OR i.city ILIKE %s OR i.category ILIKE %s
+                ORDER BY (i.title ILIKE %s) DESC, i.votes_count DESC
+                LIMIT %s;
+                """,
+                (like, like, like, like, like, limit),
+            )
+            result["ideas"] = cursor.fetchall()
+
+        if "organizations" in wanted:
+            cursor.execute(
+                """
+                SELECT o.organization_id, o.company_name, o.description, o.website,
+                       (SELECT m.user_id FROM organization_members m
+                         WHERE m.organization_id = o.organization_id AND m.status = 'active'
+                         ORDER BY (m.org_role = 'super_organizer') DESC LIMIT 1) AS organizer_id,
+                       (SELECT COUNT(*) FROM projects p
+                         WHERE p.organization_id = o.organization_id AND p.deleted_at IS NULL) AS projects_count
+                FROM organizations o
+                WHERE o.company_name ILIKE %s OR o.description ILIKE %s OR o.website ILIKE %s
+                ORDER BY (o.company_name ILIKE %s) DESC, o.company_name
+                LIMIT %s;
+                """,
+                (like, like, like, like, limit),
+            )
+            result["organizations"] = cursor.fetchall()
+
+        result["total"] = sum(len(result[k]) for k in SEARCH_TYPES)
+        return result
     finally:
         cursor.close()
         conn.close()

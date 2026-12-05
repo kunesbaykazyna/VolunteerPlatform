@@ -10,6 +10,8 @@ import Profile from './pages/Profile'
 import OrganizerPublic from './pages/OrganizerPublic'
 import { EmailVerificationPage, ForgotPasswordPage, ResetPasswordPage, VerificationBanner } from './pages/AuthFlows'
 import Ideas from './pages/Ideas'
+import Admin from './pages/Admin'
+import Search from './pages/Search'
 import AccessDenied from './components/AccessDenied'
 
 // Page guard: not signed in -> sign-in page; signed in with the wrong role -> clear error
@@ -27,6 +29,8 @@ export default function App() {
   let page
   if (route === '/') page = <Home />
   else if (route === '/ideas') page = <Ideas />
+  else if (route === '/search') page = <Search initialQuery={query.get('q') || ''} />
+  else if (route === '/admin') page = guard(user, (role) => role === 'admin', <Admin />)
   else if (route === '/my-ideas') page = guard(user, (role) => role === 'initiator', <Ideas mine />)
   else if (route === '/projects') page = <Projects />
   else if (route.startsWith('/projects/')) page = <ProjectDetail key={route} id={route.split('/')[2]} />
