@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react'
 import { useApp } from '../context'
+import Icon from '../components/Icon'
+
+// "How it works" steps (ported from the new-design landing page)
+const STEPS = [
+  { icon: 'search', title: 'step1_title', text: 'step1_text' },
+  { icon: 'hand', title: 'step2_title', text: 'step2_text' },
+  { icon: 'check', title: 'step3_title', text: 'step3_text' },
+]
 
 export default function Home() {
   const { t, api, user } = useApp()
@@ -10,6 +18,7 @@ export default function Home() {
   }, [api])
 
   return (
+    <>
     <section className="hero">
       <div className="hero-inner">
         {count !== null && <span className="hero-badge">{t('hero_badge', count)}</span>}
@@ -24,5 +33,17 @@ export default function Home() {
         </div>
       </div>
     </section>
+    <section className="steps">
+      {STEPS.map((s, i) => (
+        <div className="step" key={s.title}>
+          <div className="step-icon"><Icon name={s.icon} size={20} /></div>
+          <div>
+            <h3>{i + 1}. {t(s.title)}</h3>
+            <p>{t(s.text)}</p>
+          </div>
+        </div>
+      ))}
+    </section>
+    </>
   )
 }

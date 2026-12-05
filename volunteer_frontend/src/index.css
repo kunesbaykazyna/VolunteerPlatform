@@ -241,6 +241,13 @@ body, .header, .brand-mark, .card, .stat, .info-box, input, select, textarea, .l
 .hero-sub { max-width: 46ch; font-size: 1.25rem; margin: 28px 0 36px; }
 .hero-actions { display: flex; gap: 16px; flex-wrap: wrap; }
 
+/* how it works (from new-design landing) */
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; max-width: 1240px; margin: 0 auto; padding: 32px 24px; }
+.step { display: flex; gap: 14px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
+.step-icon { flex: none; width: 40px; height: 40px; border-radius: 10px; background: var(--soft); color: var(--primary); display: grid; place-items: center; }
+.step h3 { font-family: var(--sans); font-size: 15px; font-weight: 600; margin: 0; }
+.step p { font-size: 13.5px; color: var(--muted); margin: 2px 0 0; }
+
 /* detail */
 .back-link { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); margin-bottom: 40px; }
 .back-link:hover { color: var(--primary-text); }
@@ -361,6 +368,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary); o
 .public-organizer .page-title { overflow-wrap: anywhere; }
 
 @media (max-width: 900px) {
+  .steps { grid-template-columns: 1fr; }
   .header-inner { flex-wrap: wrap; gap: 12px; }
   .header-inner { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .brand { min-width: 0; }

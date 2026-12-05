@@ -16,6 +16,7 @@ const PATHS = {
   megaphone: <><path d="m3 11 18-5v12L3 14v-3z" /><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6" /></>,
   arrowLeft: <path d="m12 19-7-7 7-7M19 12H5" />,
   check: <path d="M20 6 9 17l-5-5" />,
+  sparkles: <><path d="M9.94 14.06 8 20l-1.94-5.94L0 12l6.06-1.94L8 4l1.94 6.06L16 12Z" transform="translate(2 0)" /><path d="M20 3v4M22 5h-4" /></>,
   x: <path d="M18 6 6 18M6 6l12 12" />,
   chevron: <path d="m6 9 6 6 6-6" />,
 }
