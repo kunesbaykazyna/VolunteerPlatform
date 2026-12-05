@@ -36,6 +36,13 @@ A full-stack web application that connects volunteers with local social, environ
 * **Project Catalog:** Search, filter by category, date, and location, and sort projects by date, newest, or remaining capacity.
 * **Application System:** Apply to a project with a motivation statement (20–1000 characters), track statuses on **My Applications**, or withdraw applications.
 * **Application Management for Organizers:** Review responses with motivation, approve/reject (with reason) or reopen applications, edit or cancel projects, close/reopen applications, and permanently delete projects.
+* **Idea Board & Initiator Role:** A third role, **Initiator**, proposes volunteer ideas on `#/ideas`. Any signed-in user can vote (one vote per idea, counted by a DB trigger), filter by category/status and sort by votes or date. An organizer can **adopt** an open idea, which turns it into a real project of their company.
+* **Volunteer Certificates:** Organizers issue a certificate with volunteer hours for a completed application. Volunteers download it as a designed **PDF**, see their total hours, **level** and progress to the next level, and can get a recommendation letter. Each certificate has a public verification code (`GET /api/certificates/verify/{code}`).
+* **Login Security:**
+  * The role is chosen on the sign-in page; signing in through the wrong role's entrance is refused (`wrong_role`), and pages for another role show **Access denied**.
+  * Too many wrong passwords block further attempts for a while (`429 too_many_attempts`); deactivated accounts (`is_active = false`) cannot sign in.
+  * Automatic logout after **15 minutes** of inactivity.
+  * Internal database errors are never shown to users (only logged), and CORS only allows our own frontend (`FRONTEND_URL` / `CORS_ORIGINS`).
 * **Appearance:** Responsive interface with a theme switcher (**Green** default, **Pink**, and **Dark**) saved in the browser.
 * **Languages:** English, Russian, and Kazakh interface (`EN` / `RU` / `KZ`).
 * **Data Integrity & Security:**
@@ -104,9 +111,12 @@ The team database is hosted on **Neon** so every team member works with the same
    psql -U postgres -d volunteer_db -f init.sql
    psql -U postgres -d volunteer_db -f volunteer_backend/migrations/002_project_management.sql
    psql -U postgres -d volunteer_db -f volunteer_backend/migrations/003_email_authentication.sql
+   psql -U postgres -d volunteer_db -f volunteer_backend/migrations/004_project_ideas.sql
    ```
 
-   > The backend also automatically ensures `organizations`, `organization_members`, `uq_one_super_organizer_per_org`, `projects.version`, `users.avatar_url`, `registrations.motivation`, and `registrations.rejection_reason` on startup.
+   > `init.sql` was dumped from PostgreSQL 17. On PostgreSQL 16 or older you will see one harmless error, `unrecognized configuration parameter "transaction_timeout"`; everything else is created normally.
+
+   > The backend also automatically ensures `organizations`, `organization_members`, `uq_one_super_organizer_per_org`, `projects.version`, `users.avatar_url`, `registrations.motivation`, `registrations.rejection_reason`, the `certificates` table and the Idea Board tables (`project_ideas`, `idea_votes`, `initiator` role, migration `004`) on startup, so the shared Neon database is updated automatically.
 
 ### 3. Backend Setup
 
@@ -262,7 +272,10 @@ From `volunteer_backend` (with `venv` activated):
 ```bash
 python -m unittest test_platform15.py -v
 python -m unittest test_auth_helpers.py -v
+python -m unittest test_security.py -v
 ```
+
+`test_security.py` covers the login role check, the brute-force login guard and safe error messages.
 
 `test_platform15.py` executes 15 automated unit/integration tests covering password policy, token hashing/expiration, email verification guardrails, invite-code validation, multi-organizer RBAC, `409 Conflict` concurrency checks, company profile locks, atomic super-role transfer, and account-deletion safeguards using mocks (safe to run without modifying the shared database).
 
@@ -286,7 +299,10 @@ The DB QA tests cover:
 
 ## 📄 Documentation & Reports
 
-* **`test.md`** — Full testing guide, test dataset reference, and 15 end-to-end QA test cases (`TC-01` – `TC-15`).
+* **`TESTING.md`** — Full testing guide, test dataset reference, and 15 end-to-end QA test cases (`TC-01` – `TC-15`).
+* **`docs/architecture-diagram.png`** and **`docs/use-case-diagram.png`** — architecture and use-case diagrams.
+* **`docs/testing/a.sql`** and **`docs/testing/VolunteerPlatform.xlsx`** — simplified test schema with sample data and the test table.
+* **`MERGE_NOTES.md`** — which branch each feature came from and how the branches were combined.
 * **`REPORT.md`** — Final project report covering system architecture, database relationships, multi-organizer conflict prevention, and test results.
 
 ---
