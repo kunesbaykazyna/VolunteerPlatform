@@ -43,6 +43,8 @@ A full-stack web application that connects volunteers with local social, environ
   * Too many wrong passwords block further attempts for a while (`429 too_many_attempts`); deactivated accounts (`is_active = false`) cannot sign in.
   * Automatic logout after **15 minutes** of inactivity.
   * Internal database errors are never shown to users (only logged), and CORS only allows our own frontend (`FRONTEND_URL` / `CORS_ORIGINS`).
+* **Admin Panel (`#/admin`, role `admin` only):** platform statistics; users — create, search, filter by role, edit name/role, block or unblock, delete; projects and ideas — search, edit, delete. Every `/api/admin/*` endpoint checks the role in the database and answers `403 admin_only` to everyone else.
+* **Global Search (`#/search` and the search box on the home page):** one query over **projects, ideas and organizations** (`GET /api/search?q=`), grouped results with counts, a type filter and highlighted matches. Parameterized `ILIKE` queries, so user input never becomes SQL.
 * **Appearance:** Responsive interface with a theme switcher (**Green** default, **Pink**, and **Dark**) saved in the browser.
 * **Languages:** English, Russian, and Kazakh interface (`EN` / `RU` / `KZ`).
 * **Data Integrity & Security:**
@@ -217,6 +219,7 @@ A template with every variable is in `volunteer_backend/.env.example`. Copy it t
 | `SMTP_PORT` | Yes (for emails) | `2525` or `587` for STARTTLS, or `465` for implicit TLS. |
 | `SMTP_USER` | Yes (for emails) | SMTP username. |
 | `SMTP_PASSWORD` | Yes (for emails) | SMTP password (Gmail requires an App Password). |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | No | First admin account. On startup this email becomes an admin; the account is created if it does not exist (password: 8+ characters with a letter and a digit). `ADMIN_NAME` sets its display name. |
 | `SMTP_FROM` | Yes (for emails) | Sender address (any address works with Mailtrap, e.g. `noreply@helpinghands.test`). |
 
 Email verification links expire after 24 hours; password-reset links expire after 1 hour and are single-use.
@@ -266,6 +269,8 @@ The shared test dataset includes 2 companies, 5 organizers, 6 volunteers, 10 pro
 | `vol1@helpinghands.test` – `vol5@helpinghands.test` | `volunteer` | Verified (`email_verified = true`) | Browse catalog, apply (min 20 chars motivation), check statuses and rejection/cancellation reasons |
 | `vol6_unverified@helpinghands.test` | `volunteer` | Unverified (`email_verified = false`) | Test verification banner and `403 email_not_verified` block |
 
+**Admin account:** not pre-seeded. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `volunteer_backend/.env` and restart the backend, then sign in and open **Admin** in the header (`#/admin`).
+
 ### 2. Running Automated Backend Tests
 From `volunteer_backend` (with `venv` activated):
 
@@ -300,7 +305,8 @@ The DB QA tests cover:
 ## 📄 Documentation & Reports
 
 * **`TESTING.md`** — Full testing guide, test dataset reference, and 15 end-to-end QA test cases (`TC-01` – `TC-15`).
-* **`docs/architecture-diagram.png`** and **`docs/use-case-diagram.png`** — architecture and use-case diagrams.
+* **`docs/er-diagram.png`** — ER diagram generated from the real schema (11 tables with PK, FK and UNIQUE keys).
+* **`docs/use-case-diagram.png`** — use-case diagram (7 actors, 22 use cases); **`docs/architecture-diagram.png`** — architecture. Sources to regenerate them: `docs/diagram-sources/`.
 * **`docs/testing/a.sql`** and **`docs/testing/VolunteerPlatform.xlsx`** — simplified test schema with sample data and the test table.
 * **`MERGE_NOTES.md`** — which branch each feature came from and how the branches were combined.
 * **`REPORT.md`** — Final project report covering system architecture, database relationships, multi-organizer conflict prevention, and test results.

@@ -1,4 +1,4 @@
-VolunteerPlatform — final v3 (05.12.2026)
+VolunteerPlatform — final v4 (05.12.2026)
 
 Включает:
 - объединение всех веток (sub2, volunteer-certificates, idea-board, auth-security, new-design)
@@ -6,6 +6,11 @@ VolunteerPlatform — final v3 (05.12.2026)
 - проверка надёжности пароля при регистрации
 - один значок роли в профиле организатора
 - инициатор не участвует в проектах ("View details" вместо "Apply to join"), страница "My ideas"
+- НОВОЕ в v4: Admin Panel (#/admin) — CRUD пользователей, проектов и идей, только для роли admin
+- НОВОЕ в v4: глобальный поиск (#/search) по проектам, идеям и организациям
+- НОВОЕ в v4: ER-диаграмма и обновлённая use-case диаграмма (docs/)
+
+Первый админ: в volunteer_backend/.env задайте ADMIN_EMAIL и ADMIN_PASSWORD и перезапустите бэкенд.
 
 Проверка, что это правильная версия:
-  ls volunteer_backend/fonts   ->  DejaVuSans.ttf  DejaVuSerif-Italic.ttf  DejaVuSerif.ttf
+  ls volunteer_frontend/src/pages   ->  есть Admin.jsx и Search.jsx
